@@ -725,7 +725,7 @@ measured from the airgap surface before any adaptive templates modifications.
 
 It is best practice to take this approach when modifying the shape of the airgap. If you ensure that
 any new regions at the airgap boundary are at least 0.1 mm thick as a minimum, problems with the
-the airgap mesh should be avoided.
+airgap mesh should be avoided.
 
 
 Modifying stator slot openings
