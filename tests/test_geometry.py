@@ -48,7 +48,11 @@ from ansys.motorcad.core.geometry import (
     rt_to_xy,
 )
 from ansys.motorcad.core.geometry_shapes import eq_triangle_h, square, triangular_notch
-from ansys.motorcad.core.rpc_client_core import DEFAULT_INSTANCE, set_default_instance
+from ansys.motorcad.core.rpc_client_core import (
+    DEFAULT_INSTANCE,
+    MotorCADWarning,
+    set_default_instance,
+)
 
 
 def generate_constant_region():
@@ -153,7 +157,8 @@ def test_check_if_geometry_is_valid(mc):
     save_slot_depth = mc.get_variable("Slot_Depth")
 
     mc.set_variable("Slot_Depth", 50)
-    with pytest.raises(MotorCADError):
+    # Invalid geometry gives a warning rather than stopping the script
+    with pytest.warns(MotorCADWarning):
         if mc.connection.check_version_at_least("2027.0"):
             mc.check_if_geometry_is_valid(0, MotorCADContext.magnetic)
         else:
