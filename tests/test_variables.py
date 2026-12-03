@@ -215,6 +215,24 @@ def test_get_datastore(mc):
         file_sections=["SaturationMap"], inout_types=[DataTypes.input]
     )
     datastore_json = datastore.to_json()
+
+    assert datastore_json is not None
+
+    # Check that the variable types in the JSON match the expected types
+    params_to_check = {
+        "TVent_Shaft_Speed": 5,
+        "Python_Script": 256,
+        "NoMushConductorsDrawn": 3,
+        "IncludeWJDuctWallFriction": 11,
+    }
+    for param, expected_type in params_to_check.items():
+        # datastore_json is a dictionary with a "data_records" key that
+        # contains a list of variable records
+        for value in datastore_json["data_records"]:
+            if value["record_name"] == param:
+                assert value["var_type"] == expected_type
+                break
+
     datastore_dict = datastore.to_dict()
 
     param = datastore["TVent_Shaft_Speed"]
