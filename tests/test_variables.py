@@ -20,7 +20,9 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import json
 from os import path, remove
+from pathlib import Path
 
 import pytest
 
@@ -200,56 +202,69 @@ def test_get_set_array_variable_2d(mc):
     mc.set_array_variable_2d("ConductorCentre_L_x", 2, 2, save_value)
 
 
-def test_restore_compatibility_settings(mc):
-    test_compatibility_setting = "EWdgAreaCalculation"
+def test_restore_deprecated_settings(mc):
+    test_deprecated_setting = "IMSinglePointTotalLossMethod"
     original_method = 0
     improved_method = 1
 
-    mc.set_variable(test_compatibility_setting, original_method)
-    assert mc.get_variable(test_compatibility_setting) == original_method
+    mc.set_variable(test_deprecated_setting, original_method)
+    assert mc.get_variable(test_deprecated_setting) == original_method
 
-    mc.restore_compatibility_settings()
-    assert mc.get_variable(test_compatibility_setting) == improved_method
+    mc.restore_deprecated_settings()
+    assert mc.get_variable(test_deprecated_setting) == improved_method
+
+    if mc.connection.check_if_feature_exists("restore_recommended_settings"):
+        test_recommended_setting = "ShaftAxleHoleGeometryMethod"
+        mc.set_variable(test_recommended_setting, original_method)
+        assert mc.get_variable(test_recommended_setting) == original_method
+
+        mc.restore_deprecated_settings(deprecated=False, recommended=True)
+        assert mc.get_variable(test_recommended_setting) == improved_method
 
 
 @pytest.mark.flaky(reruns=2, reruns_delay=10)
 def test_get_file_name():
     mc = MotorCAD()
+    try:
+        file_path = path.join(get_dir_path(), "test_files", "temp_files", "Get_File_Name.mot")
 
-    file_path = get_dir_path() + r"\test_files\temp_files\Get_File_Name.mot"
+        if path.exists(file_path):
+            remove(file_path)
 
-    if path.exists(file_path):
+        assert path.exists(file_path) is False
+
+        with pytest.warns():
+            mc.get_file_name()
+
+        mc.save_to_file(file_path)
+        assert mc.get_file_name() == file_path
         remove(file_path)
-
-    assert path.exists(file_path) is False
-
-    with pytest.warns():
-        mc.get_file_name()
-
-    mc.save_to_file(file_path)
-    assert mc.get_file_name() == file_path
-    remove(file_path)
+    finally:
+        mc.quit()
 
 
 @pytest.mark.flaky(reruns=2, reruns_delay=10)
 def test_get_file_name_fallback(monkeypatch):
     mc = MotorCAD()
-    # Pretend to be an older version
-    mc.connection.program_version = "2024.2.3.1"
+    try:
+        # Pretend to be an older version
+        mc.connection.program_version = "2024.2.3.1"
 
-    file_path = get_dir_path() + r"\test_files\temp_files\Get_File_Name.mot"
+        file_path = path.join(get_dir_path(), "test_files", "temp_files", "Get_File_Name.mot")
 
-    if path.exists(file_path):
+        if path.exists(file_path):
+            remove(file_path)
+
+        assert path.exists(file_path) is False
+
+        with pytest.warns():
+            mc.get_file_name()
+
+        mc.save_to_file(file_path)
+        assert mc.get_file_name() == file_path
         remove(file_path)
-
-    assert path.exists(file_path) is False
-
-    with pytest.warns():
-        mc.get_file_name()
-
-    mc.save_to_file(file_path)
-    assert mc.get_file_name() == file_path
-    remove(file_path)
+    finally:
+        mc.quit()
 
 
 def test_get_datastore(mc):
@@ -277,16 +292,53 @@ def test_get_datastore(mc):
         file_sections=["SaturationMap"], inout_types=[DataTypes.input]
     )
     datastore_json = datastore.to_json()
+
+    assert datastore_json is not None
+
+    # Check that the variable types in the JSON match the expected types
+    params_to_check = {
+        "TVent_Shaft_Speed": 5,
+        "Python_Script": 256,
+        "NoMushConductorsDrawn": 3,
+        "IncludeWJDuctWallFriction": 11,
+    }
+    for param, expected_type in params_to_check.items():
+        # datastore_json is a dictionary with a "data_records" key that
+        # contains a list of variable records
+        for value in datastore_json["data_records"]:
+            if value["record_name"] == param:
+                assert value["var_type"] == expected_type
+                break
+
     datastore_dict = datastore.to_dict()
 
     param = datastore["TVent_Shaft_Speed"]
     test_dict = {
         "TVent_Shaft_Speed": param,  # scalar
+        "TVent_Shaft_Speed_Scalar": param.current_value,
+        "String_Test": "string_test",  # string
         "Flow_Resistance_Airgap_Duct": datastore["Flow_Resistance_Airgap_Duct"],  # DataStoreRecord
         "EWdgLayerLength_F": datastore["EWdgLayerLength_F"],  # DataStoreRecordArray
         "ConductorCentre_L_x": datastore["ConductorCentre_L_x"],  # DataStoreRecordArray2D
         "EWdgLayerLength_R": datastore_dict["EWdgLayerLength_F"],  # 1D list
         "ConductorCentre_L_y": datastore_dict["ConductorCentre_L_y"],  # 2D list
+        "empty_array": [],  # empty array
     }
 
     new_datastore = Datastore.from_dict(test_dict)
+
+
+def test_get_datastore_from_json():
+    json_path = Path(__file__).parent / "test_files" / "datastore_var_types.json"
+    with json_path.open(encoding="utf-8") as json_file:
+        datastore = Datastore.from_json(json.load(json_file))
+
+    assert datastore.get_variable_record("var_empty").var_type is None
+    assert datastore.get_variable_record("var_null").var_type is None
+    assert datastore.get_variable_record("var_string").var_type is str
+    assert datastore.get_variable("var_string") == "test string"
+
+    filtered = datastore.filter_variables(inout_types=[DataTypes.settings, DataTypes.input])
+    assert set(filtered) == {"var_empty", "var_null", "var_string"}
+    settings = datastore.filter_variables(inout_types=[DataTypes.settings])
+    assert set(settings) == {"var_string"}
