@@ -30,72 +30,74 @@ import numpy as np
 from ansys.motorcad.core.datastore import Datastore
 
 
+def _cast_to_correct_type(value: Any, data_type: str) -> Any:
+    """Ensure that value is the correct type.
+
+    Parameters
+    ----------
+    value: Any
+        The value to be cast to the correct type (given by data_type)
+    data_type: str
+        The type to cast value to. data_type is an item from ["int", "float", "string", "bool"]
+
+    Returns
+    -------
+    Any
+        The parameter 'value' cast to the correct type.
+    """
+    # Convert all lists of int, float, and bool to numpy arrays.
+    if type(value) is list:
+        match data_type:
+            case "int":
+                value = [int(val) for val in value]
+            case "float":
+                value = [float(val) for val in value]
+            case "bool":
+                value = [bool(val) for val in value]
+    # Cast to int, float, and bool
+    elif data_type == "int":
+        value = int(value)
+    elif data_type == "float":
+        value = float(value)
+    elif data_type == "bool":
+        value = bool(value)
+    elif data_type == "string":
+        # If a string value represents a boolean, convert this to a boolean.
+        if value == "True":
+            value = True
+        elif value == "False":
+            value = False
+
+    return value
+
+
+def _check_serializable_input(value: Any) -> Any:
+    """Convert input value to a serializable type.
+
+    Parameters
+    ----------
+    value: Any
+        The input value to change to a serializable type.
+
+    Returns
+    -------
+    Any
+        The input value as a serializable type.
+    """
+    if isinstance(value, (np.ndarray, list)):
+        return [_check_serializable_input(element) for element in value]
+    else:
+        if isinstance(value, np.integer):
+            return int(value)
+        elif isinstance(value, np.floating):
+            return float(value)
+        else:
+            return value
+
+
 class _RpcMethodsVariables:
     def __init__(self, mc_connection):
         self.connection = mc_connection
-
-    def __cast_to_correct_type(self, value: Any, data_type: str) -> Any:
-        """Ensure that value is the correct type.
-
-        Parameters
-        ----------
-        value: Any
-            The value to be cast to the correct type (given by data_type)
-        data_type: str
-            The type to cast value to. data_type is an item from ["int", "float", "string", "bool"]
-
-        Returns
-        -------
-        Any
-            The parameter 'value' cast to the correct type.
-        """
-        # Convert all lists of int, float, and bool to numpy arrays.
-        if type(value) is list:
-            match data_type:
-                case "int":
-                    value = [int(val) for val in value]
-                case "float":
-                    value = [float(val) for val in value]
-                case "bool":
-                    value = [bool(val) for val in value]
-        # Cast to int, float, and bool
-        elif data_type == "int":
-            value = int(value)
-        elif data_type == "float":
-            value = float(value)
-        elif data_type == "bool":
-            value = bool(value)
-        elif data_type == "string":
-            # If a string value represents a boolean, convert this to a boolean.
-            if value == "True":
-                value = True
-            elif value == "False":
-                value = False
-
-        return value
-
-    def __check_serializable_input(self, value: Any) -> Any:
-        """Convert input value to a serializable type.
-
-        Parameters
-        ----------
-        value: Any
-            The input value to change to a serializable type.
-
-        Returns
-        -------
-        Any
-            The input value as a serializable type.
-        """
-        if isinstance(value, (np.ndarray, list)):
-            return [self.__check_serializable_input(element) for element in value]
-        else:
-            if isinstance(value, np.integer):
-                return int(value)
-            elif isinstance(value, np.floating):
-                return float(value)
-            else:
-                return value
 
     def get_array_variable_2d(self, array_name, array_index1, array_index2):
         """Get a value from a 2D array at element ``[array_index1,array_index2]``.
@@ -280,7 +282,7 @@ class _RpcMethodsVariables:
         params = [variable_names]
         result = self.connection.send_and_receive(method, params)
         return {
-            var_name: self.__cast_to_correct_type(
+            var_name: _cast_to_correct_type(
                 value_and_data_type["value"], value_and_data_type["data_type"]
             )
             for var_name, value_and_data_type in result.items()
@@ -341,7 +343,7 @@ class _RpcMethodsVariables:
         variable_list : list of int|float|str|bool|list
             Values to set the variables to.
         """
-        new_list = self.__check_serializable_input(variable_list)
+        new_list = _check_serializable_input(variable_list)
 
         if not isinstance(new_list, list):
             raise TypeError("variable_list must be a list.")
@@ -389,7 +391,7 @@ class _RpcMethodsVariables:
         # Convert values that are not JSON serializable to a type that is
         params = [
             {
-                var_name: self.__check_serializable_input(var_value)
+                var_name: _check_serializable_input(var_value)
                 for var_name, var_value in vars_and_values.items()
             }
         ]
