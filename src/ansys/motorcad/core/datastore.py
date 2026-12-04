@@ -24,6 +24,7 @@
 
 from collections.abc import Iterable
 from enum import Enum
+from typing import Any
 
 
 class DataTypes(Enum):
@@ -37,6 +38,64 @@ class DataTypes(Enum):
     compatibility = [7, 8, 9, 10, 11, 12]
     recommended = [13, 14, 15, 16, 17]
     unsupported = [18, 19, 20, 21, 22, 23]
+
+
+def _convert_var_type_to_python(var_type):
+    """Convert the var_type to a native Python representation.
+
+    Parameters
+    ----------
+    var_type : int
+        The var_type value from Motor-CAD.
+
+    Returns
+    -------
+    type
+        The corresponding Python type for the var_type.
+    """
+    match var_type:
+        case 0:  # varEmpty
+            return None
+        case 1:  # varNull
+            return None
+        case 3:  # varInteger
+            return int
+        case 5:  # varDouble
+            return float
+        case 8:  # varOleStr
+            return str
+        case 11:  # varBoolean
+            return bool
+        case 256:  # varString
+            return str
+    return None
+
+
+def _convert_var_type_to_motorcad(python_type):
+    """Convert the Python type to a Motor-CAD var_type representation.
+
+    Parameters
+    ----------
+    python_type : type
+        The Python type to convert.
+
+    Returns
+    -------
+    int
+        The corresponding Motor-CAD var_type value.
+    """
+    if python_type is None:
+        return 0  # varEmpty
+    elif python_type is int:
+        return 3  # varInteger
+    elif python_type is float:
+        return 5  # varDouble
+    elif python_type is str:
+        return 256  # varString
+    elif python_type is bool:
+        return 11  # varBoolean
+    else:
+        raise ValueError(f"Unsupported Python type: {python_type}")
 
 
 class DataStoreRecord:
@@ -55,6 +114,7 @@ class DataStoreRecord:
         self.default_value = None
 
         self.units = None
+        self.var_type = None
         self.input_or_output_type = None
 
         self.record_name = ""
@@ -154,6 +214,7 @@ class DataStoreRecord:
             "use_min_value": self.use_min_value,
             "max_value": self.max_value,
             "min_value": self.min_value,
+            "var_type": _convert_var_type_to_motorcad(self.var_type),
         }
         return record_dict
 
@@ -209,6 +270,9 @@ class DataStoreRecord:
         if datastore_record.use_min_value:
             datastore_record.min_value = json["min_value"]
 
+        # Convert the var_type to a native Python representation for easier use in Python.
+        datastore_record.var_type = _convert_var_type_to_python(json["var_type"])
+
         return datastore_record
 
     @classmethod
@@ -236,6 +300,7 @@ class DataStoreRecord:
             # differently.
             datastore_record = cls(parent_datastore)
             datastore_record.current_value = value
+            datastore_record.var_type = str
         elif isinstance(value, Iterable):
             if (
                 (len(value) > 0)
@@ -246,14 +311,17 @@ class DataStoreRecord:
                 datastore_record.current_value = value
                 datastore_record.array_length_2d = (len(value), len(value[0]))
                 datastore_record.is_array_2d = True
+                datastore_record.var_type = type(value[0][0]) if len(value[0]) > 0 else Any
             else:
                 datastore_record = DataStoreRecordArray(parent_datastore)
                 datastore_record.current_value = value
                 datastore_record.array_length = len(value)
                 datastore_record.is_array = True
+                datastore_record.var_type = type(value[0]) if len(value) > 0 else Any
         else:
             datastore_record = cls(parent_datastore)
             datastore_record.current_value = value
+            datastore_record.var_type = type(value)
 
         datastore_record.record_name = key
         datastore_record.activex_name = key
