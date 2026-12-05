@@ -271,7 +271,11 @@ class DataStoreRecord:
             datastore_record.min_value = json["min_value"]
 
         # Convert the var_type to a native Python representation for easier use in Python.
-        datastore_record.var_type = _convert_var_type_to_python(json["var_type"])
+        if "var_type" in json:
+            datastore_record.var_type = _convert_var_type_to_python(json["var_type"])
+        else:
+            # Needed if Motor-CAD doesn't include var_type, or loading from a file without it
+            datastore_record.var_type = None
 
         return datastore_record
 
