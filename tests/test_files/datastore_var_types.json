@@ -44,6 +44,20 @@
       "is_array_2d": false,
       "use_max_value": false,
       "use_min_value": false
+    },
+    {
+      "current_value": null,
+      "default_value": null,
+      "units": "",
+      "input_or_output_type": 3,
+      "record_name": "var_no_var_type",
+      "activex_name": "var_no_var_type",
+      "alternative_activex_name": "xxx",
+      "file_section": "Test",
+      "is_array": false,
+      "is_array_2d": false,
+      "use_max_value": false,
+      "use_min_value": false
     }
   ]
 }
