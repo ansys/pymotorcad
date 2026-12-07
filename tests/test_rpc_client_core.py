@@ -22,8 +22,9 @@
 
 from os import environ
 import subprocess
+import sys
 from time import sleep
-from unittest.mock import create_autospec
+from unittest.mock import Mock, create_autospec
 import warnings
 
 import ansys.platform.instancemanagement as pypim
@@ -132,8 +133,9 @@ def test_open_new_with_port():
         (99, MotorCADError, "Motor-CAD failed to start up. Exit code: 99"),
     ],
 )
+@pytest.mark.parametrize("lookup_fails", [False, True])
 def test_open_motor_cad_local_startup_errors(
-    monkeypatch, exit_code, expected_exception, expected_message
+    monkeypatch, exit_code, expected_exception, expected_message, lookup_fails
 ):
     """Check that a Motor-CAD instance which exits during startup gives a useful error."""
 
@@ -141,6 +143,9 @@ def test_open_motor_cad_local_startup_errors(
         pid = 1234
 
         def wait(self, timeout=None):
+            return exit_code
+
+        def poll(self):
             return exit_code
 
     def raise_no_such_process(self, process):
@@ -151,13 +156,168 @@ def test_open_motor_cad_local_startup_errors(
         _MotorCADConnection, "_wait_for_server_to_start_local", raise_no_such_process
     )
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
-    monkeypatch.setattr(psutil, "Process", lambda pid: object())
+    if lookup_fails:
+        monkeypatch.setattr(
+            psutil, "Process", Mock(side_effect=psutil.NoSuchProcess(FakeProcess.pid))
+        )
+    else:
+        monkeypatch.setattr(psutil, "Process", lambda pid: object())
 
     connection = object.__new__(_MotorCADConnection)
     connection._port = 36000
 
     with pytest.raises(expected_exception, match=expected_message):
         connection._open_motor_cad_local()
+
+
+@pytest.fixture
+def mock_local_startup(monkeypatch):
+    """Provide an isolated local launch without starting Motor-CAD."""
+    rpc = pymotorcad.rpc_client_core
+    process = Mock(spec=subprocess.Popen)
+    process.pid = 1234
+    process.poll.return_value = None
+    monkeypatch.delenv("PYMOTORCAD_PORT", raising=False)
+    monkeypatch.setattr(rpc, "DEFAULT_INSTANCE", -1)
+    monkeypatch.setattr(rpc, "_HAS_PIM", False)
+    monkeypatch.setattr(rpc, "SERVER_IP", rpc.LOCALHOST_ADDRESS)
+    monkeypatch.setattr(rpc, "TRY_RESOLVE_LOCALHOST", True)
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(psutil, "Process", Mock(return_value=object()))
+    monkeypatch.setattr(_MotorCADConnection, "_resolve_motor_cad_exe", lambda self: "MotorCAD.exe")
+    monkeypatch.setattr(_MotorCADConnection, "_wait_for_server_to_start_local", Mock())
+    monkeypatch.setattr(
+        _MotorCADConnection, "_try_resolve_wait_for_response", Mock(return_value=True)
+    )
+    monkeypatch.setattr(_MotorCADConnection, "_get_program_version", Mock(return_value="2027.1"))
+    monkeypatch.setattr(_MotorCADConnection, "get_process_id", Mock(return_value=process.pid))
+    monkeypatch.setattr(_MotorCADConnection, "_close_motorcad_on_exit", lambda self: False)
+    return process
+
+
+@pytest.mark.parametrize("failure", ["process_lookup", "server", "handshake", "version", "pid"])
+def test_local_startup_failure_cleans_up_process(mock_local_startup, failure):
+    process = mock_local_startup
+    expected_error = MotorCADError
+    if failure == "process_lookup":
+        psutil.Process.side_effect = psutil.AccessDenied(process.pid)
+        expected_error = psutil.AccessDenied
+    elif failure == "server":
+        _MotorCADConnection._wait_for_server_to_start_local.side_effect = MotorCADError(
+            "Failed to find Motor-CAD port."
+        )
+    elif failure == "handshake":
+        _MotorCADConnection._try_resolve_wait_for_response.return_value = False
+    elif failure == "version":
+        _MotorCADConnection._get_program_version.side_effect = MotorCADError("version failed")
+    else:
+        _MotorCADConnection.get_process_id.side_effect = MotorCADError("pid failed")
+
+    with pytest.raises(expected_error):
+        MotorCAD(keep_instance_open=True)
+
+    process.kill.assert_called_once_with()
+    process.wait.assert_called_once_with(timeout=10)
+
+
+def test_local_startup_failure_does_not_kill_exited_process(mock_local_startup):
+    mock_local_startup.poll.return_value = 1
+    _MotorCADConnection._wait_for_server_to_start_local.side_effect = MotorCADError(
+        "startup failed"
+    )
+
+    with pytest.raises(MotorCADError, match="startup failed"):
+        MotorCAD()
+
+    mock_local_startup.kill.assert_not_called()
+    mock_local_startup.wait.assert_not_called()
+
+
+def test_missing_process_lookup_with_wait_timeout_cleans_up(mock_local_startup):
+    psutil.Process.side_effect = psutil.NoSuchProcess(mock_local_startup.pid)
+    mock_local_startup.wait.side_effect = [subprocess.TimeoutExpired("MotorCAD", 10), 0]
+
+    with pytest.raises(MotorCADError, match="Failed to retrieve exit code"):
+        MotorCAD()
+
+    mock_local_startup.kill.assert_called_once_with()
+    assert mock_local_startup.wait.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "operation, error",
+    [("kill", OSError("access denied")), ("wait", subprocess.TimeoutExpired("kill", 10))],
+)
+def test_local_startup_cleanup_failure_is_reported(mock_local_startup, operation, error):
+    _MotorCADConnection._wait_for_server_to_start_local.side_effect = MotorCADError(
+        "startup failed"
+    )
+    getattr(mock_local_startup, operation).side_effect = error
+
+    with pytest.warns(MotorCADWarning, match="Failed to clean up Motor-CAD process 1234"):
+        with pytest.raises(MotorCADError, match="startup failed"):
+            MotorCAD()
+
+
+def test_interrupted_local_startup_cleans_up_process(mock_local_startup):
+    _MotorCADConnection._wait_for_server_to_start_local.side_effect = KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        MotorCAD()
+    mock_local_startup.kill.assert_called_once_with()
+    mock_local_startup.wait.assert_called_once_with(timeout=10)
+
+
+def test_successful_local_startup_does_not_kill_process(mock_local_startup):
+    connection = MotorCAD()
+    assert connection.connection.pid == mock_local_startup.pid
+    assert connection.connection._startup_process is None
+    mock_local_startup.kill.assert_not_called()
+    mock_local_startup.wait.assert_not_called()
+
+
+def test_failed_connection_to_existing_instance_does_not_launch_or_kill(mock_local_startup):
+    _MotorCADConnection._try_resolve_wait_for_response.return_value = False
+    with pytest.raises(MotorCADError, match="Failed to connect"):
+        MotorCAD(open_new_instance=False, port=36000)
+    subprocess.Popen.assert_not_called()
+    mock_local_startup.kill.assert_not_called()
+
+
+def test_reused_instance_fallback_startup_failure_cleans_up(monkeypatch, mock_local_startup):
+    monkeypatch.setattr(psutil, "process_iter", lambda: [])
+    _MotorCADConnection._try_resolve_wait_for_response.return_value = False
+    with pytest.raises(MotorCADError, match="Failed to connect"):
+        MotorCAD(reuse_parallel_instances=True)
+    mock_local_startup.kill.assert_called_once_with()
+    mock_local_startup.wait.assert_called_once_with(timeout=10)
+
+
+def test_failed_local_startup_reaps_real_child(monkeypatch):
+    real_popen = subprocess.Popen
+    launched = []
+
+    def launch_child(*args, **kwargs):
+        process = real_popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        launched.append(process)
+        return process
+
+    def fail_startup(self, process):
+        raise MotorCADError("startup failed")
+
+    monkeypatch.setattr(subprocess, "Popen", launch_child)
+    monkeypatch.setattr(_MotorCADConnection, "_resolve_motor_cad_exe", lambda self: "MotorCAD.exe")
+    monkeypatch.setattr(_MotorCADConnection, "_wait_for_server_to_start_local", fail_startup)
+    connection = object.__new__(_MotorCADConnection)
+    connection._port = -1
+
+    try:
+        with pytest.raises(MotorCADError, match="startup failed"):
+            connection._open_motor_cad_local()
+        assert launched[0].poll() is not None
+    finally:
+        if launched and launched[0].poll() is None:
+            launched[0].kill()
+            launched[0].wait(timeout=10)
 
 
 # Test connecting to known Motor-CAD instance

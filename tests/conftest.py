@@ -66,9 +66,10 @@ def enforce_headless(pytestconfig):
 
 
 @pytest.fixture(scope="session")
-def mc():
+def mc(request):
     """Set up test environment for whole unit of tests"""
     motorcad_instance = MotorCAD()
+    request.addfinalizer(motorcad_instance.quit)
     # Disable messages if opened with UI
     if motorcad_instance.connection.check_if_feature_exists("motor_cad_messager"):
         motorcad_instance.messageconfig.disable_popups()
@@ -76,9 +77,7 @@ def mc():
         motorcad_instance.set_variable("MessageDisplayState", 2)
     reset_to_default_file(motorcad_instance)
 
-    yield motorcad_instance
-
-    motorcad_instance.quit()
+    return motorcad_instance
 
 
 @pytest.fixture(scope="function")
@@ -89,9 +88,10 @@ def mc_reset_to_default_on_teardown(mc):
 
 
 @pytest.fixture(scope="session")
-def mc_fea_old():
+def mc_fea_old(request):
     """Old fea geometry tests cause lots of conflicts - use a new MotorCAD"""
     motorcad_instance_fea_old = MotorCAD()
+    request.addfinalizer(motorcad_instance_fea_old.quit)
     # Disable messages if opened with UI
     if motorcad_instance_fea_old.connection.check_if_feature_exists("motor_cad_messager"):
         motorcad_instance_fea_old.messageconfig.disable_popups()
@@ -99,19 +99,17 @@ def mc_fea_old():
         motorcad_instance_fea_old.set_variable("MessageDisplayState", 2)
     reset_to_default_file(motorcad_instance_fea_old)
 
-    yield motorcad_instance_fea_old
-
-    motorcad_instance_fea_old.quit()
+    return motorcad_instance_fea_old
 
 
 @pytest.fixture(scope="session")
-def mc_headless(mc):
+def mc_headless(mc, request):
     """Launch a fully headless Motor-CAD instance for testing GUI-only method warnings."""
     if not mc.connection.check_version_at_least("2027.0"):
         pytest.skip("full_headless requires Motor-CAD 2027.0 or later")
 
     mc_headless = MotorCAD(full_headless=True)
+    request.addfinalizer(mc_headless.quit)
     reset_to_default_file(mc_headless)
 
-    yield mc_headless
-    mc_headless.quit()
+    return mc_headless

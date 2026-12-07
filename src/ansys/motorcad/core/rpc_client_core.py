@@ -335,6 +335,8 @@ class _MotorCADConnection:
         self._last_error_message = ""
         self.program_version = ""
         self.pid = -1
+        self._startup_process = None
+        self._failed_local_startup = False
 
         # Beta feature: reuse a single connection for all RPC calls.
         self._session = None
@@ -417,6 +419,17 @@ class _MotorCADConnection:
         if self.reuse_parallel_instances is True:
             self._open_new_instance = False
 
+        initialized = False
+        try:
+            self._initialize_connection(port)
+            initialized = True
+        finally:
+            if not initialized:
+                self._cleanup_failed_local_startup()
+            self._startup_process = None
+
+    def _initialize_connection(self, port):
+        """Launch or connect to Motor-CAD and initialize the RPC connection."""
         if self._url != "":
             # Don't want to start a Motor-CAD instance
             # Already have full url in _get_url()
@@ -514,7 +527,10 @@ class _MotorCADConnection:
 
     def _close_motorcad_on_exit(self):
         """Check whether to close Motor-CAD when MotorCAD object __del__ is called."""
-        if (
+        if self._failed_local_startup:
+            # Motor-CAD failed to start up, so don't try to close it.
+            return False
+        elif (
             (self.reuse_parallel_instances is False)
             and (self._open_new_instance is True)
             and (self._compatibility_mode is False)
@@ -628,19 +644,19 @@ class _MotorCADConnection:
         motor_process = subprocess.Popen(
             [self.__MotorExe, get_arg("PORT=" + str(self._port)), get_arg("SCRIPTING")]
         )
-
-        pid = motor_process.pid
-
-        motor_util = psutil.Process(pid)
+        self._startup_process = motor_process
+        started = False
         try:
+            motor_util = psutil.Process(motor_process.pid)
             self._wait_for_server_to_start_local(motor_util)
+            started = True
         except psutil.NoSuchProcess:
             try:
                 exit_code = motor_process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 raise MotorCADError("Motor-CAD failed to start. Failed to retrieve exit code.")
 
-            # Error messages for the exit codes returned by Motor-CAD when it fails to start up
+            # Error messages for Motor-CAD startup exit codes.
             startup_exit_code_errors = {
                 1: "Motor-CAD licensing failed to initialise",
                 2: "Motor-CAD failed to read the command line arguments",
@@ -649,11 +665,30 @@ class _MotorCADConnection:
             }
 
             error_message = startup_exit_code_errors.get(int(exit_code))
-
             if error_message is None:
                 error_message = "Motor-CAD failed to start up. Exit code: " + str(exit_code)
-
             raise MotorCADError(error_message)
+        finally:
+            if not started:
+                self._cleanup_failed_local_startup()
+                self._startup_process = None
+
+    def _cleanup_failed_local_startup(self):
+        """Stop the local process launched by an unsuccessful initialization."""
+        process = self._startup_process
+        if process is None:
+            return
+
+        self._failed_local_startup = True
+        try:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            warnings.warn(
+                f"Failed to clean up Motor-CAD process {process.pid} after startup failed: {error}",
+                MotorCADWarning,
+            )
 
     def _find_free_motor_cad(self):
         found_free_instance = False
@@ -973,6 +1008,7 @@ class _MotorCADConnection:
         """
         if self.pim_instance is not None:
             self.pim_instance.delete()
+            return None
         else:
             # local machine
             if not psutil.pid_exists(self.pid):
@@ -980,7 +1016,7 @@ class _MotorCADConnection:
                 # Possible that another MotorCAD object has already sent the Quit command,
                 # or the user has closed Motor-CAD.
                 warnings.warn("Motor-CAD process has already exited. Cannot send Quit command.")
-                return
+                return None
 
             method = "Quit"
             result = self.send_and_receive(method)

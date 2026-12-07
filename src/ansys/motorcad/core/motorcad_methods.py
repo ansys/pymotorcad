@@ -69,6 +69,9 @@ class _MotorCADCore(_RpcMethodsCore, _RpcMethodsUtility):
 class MotorCAD(_MotorCADCore):
     """Connect to an existing Motor-CAD instance or open a new instance.
 
+    If initialization of a locally launched instance fails, its process is terminated.
+    A warning is issued if the process cannot be cleaned up.
+
     Parameters
     ----------
     port : int, default: -1
