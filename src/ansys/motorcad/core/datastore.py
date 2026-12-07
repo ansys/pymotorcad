@@ -28,6 +28,8 @@ from typing import Any
 
 import numpy as np
 
+supported_iters = (list, tuple, np.ndarray)
+
 
 class DataTypes(Enum):
     """enumerators of Input/Output category for datastore filtering."""
@@ -55,12 +57,9 @@ def _get_base_python_type(var):
     type
         The base Python type of the variable.
     """
-    if var is None:
-        # None is a special case and should not be treated as NoneType.
-        return None
-    elif isinstance(var, str):
+    if isinstance(var, str):
         return str
-    elif isinstance(var, (list, tuple, np.ndarray)):
+    elif isinstance(var, supported_iters):
         # Must be after str as this is also an iterable and will be caught by the Iterable check.
         if len(var) > 0:
             return _get_base_python_type(var[0])
@@ -85,9 +84,9 @@ def _convert_var_type_to_python(var_type):
     """
     match var_type:
         case 0:  # varEmpty
-            return None
+            return type(None)
         case 1:  # varNull
-            return None
+            return type(None)
         case 3:  # varInteger
             return int
         case 5:  # varDouble
@@ -98,7 +97,7 @@ def _convert_var_type_to_python(var_type):
             return bool
         case 256:  # varString
             return str
-    return None
+    return type(None)
 
 
 def _convert_var_type_to_motorcad(python_type):
@@ -114,11 +113,11 @@ def _convert_var_type_to_motorcad(python_type):
     int
         The corresponding Motor-CAD var_type value.
     """
-    if python_type is None:
+    if python_type is type(None):
         return 0  # varEmpty
-    elif python_type is int:
+    elif python_type in [int, np.int8, np.int16, np.int32, np.int64]:
         return 3  # varInteger
-    elif python_type is float:
+    elif python_type in [float, np.float32, np.float64]:
         return 5  # varDouble
     elif python_type is str:
         return 256  # varString
@@ -126,6 +125,42 @@ def _convert_var_type_to_motorcad(python_type):
         return 11  # varBoolean
     else:
         raise ValueError(f"Unsupported Python type: {python_type}")
+
+
+def _check_serializable_input(value: Any) -> Any:
+    """Convert input value to a serializable type.
+
+    Parameters
+    ----------
+    value: Any
+        The input value to change to a serializable type.
+
+    Returns
+    -------
+    Any
+        The input value as a serializable type.
+    """
+
+    def ensure_finite(input_var):
+        return_var = input_var
+
+        if isinstance(input_var, float):
+            # isfinite returns false if NaN or Inf
+            if not np.isfinite(input_var):
+                return_var = np.nan_to_num(input_var)
+
+        return return_var
+
+    if isinstance(value, supported_iters):
+        return [_check_serializable_input(element) for element in value]
+    else:
+        value = ensure_finite(value)
+        if isinstance(value, np.integer):
+            return int(value)
+        elif isinstance(value, np.floating):
+            return float(value)
+        else:
+            return value
 
 
 class DataStoreRecord:
@@ -230,8 +265,8 @@ class DataStoreRecord:
         dict
         """
         record_dict = {
-            "current_value": self.current_value,
-            "default_value": self.default_value,
+            "current_value": _check_serializable_input(self.current_value),
+            "default_value": _check_serializable_input(self.default_value),
             "units": self.units,
             "input_or_output_type": self.input_or_output_type,
             "record_name": self.record_name,
@@ -326,7 +361,7 @@ class DataStoreRecord:
         -------
         DataStoreRecord or DataStoreRecordArray or DataStoreRecordArray2D
         """
-        if isinstance(value, Iterable) and not isinstance(value, (str, list, tuple, np.ndarray)):
+        if isinstance(value, Iterable) and not isinstance(value, (str, *supported_iters)):
             raise ValueError(
                 f"Value for key '{key}' is an unsupported iterable type: {type(value)}. "
                 "Only str, list, tuple, and np.ndarray are supported."
@@ -341,10 +376,10 @@ class DataStoreRecord:
             datastore_record = cls(parent_datastore)
             datastore_record.current_value = value
             datastore_record.var_type = str
-        elif isinstance(value, (list, tuple, np.ndarray)):
+        elif isinstance(value, supported_iters):
             if (
                 (len(value) > 0)
-                and isinstance(value[0], (list, tuple, np.ndarray))
+                and isinstance(value[0], supported_iters)
                 and not isinstance(value[0], str)
             ):
                 datastore_record = DataStoreRecordArray2D(parent_datastore)
