@@ -26,6 +26,8 @@ from collections.abc import Iterable
 from enum import Enum
 from typing import Any
 
+import numpy as np
+
 
 class DataTypes(Enum):
     """enumerators of Input/Output category for datastore filtering."""
@@ -55,7 +57,7 @@ def _get_base_python_type(var):
     """
     if isinstance(var, str):
         return str
-    elif isinstance(var, Iterable):
+    elif isinstance(var, (list, tuple, np.ndarray)):
         # Must be after str as this is also an iterable and will be caught by the Iterable check.
         if len(var) > 0:
             return _get_base_python_type(var[0])
@@ -321,6 +323,12 @@ class DataStoreRecord:
         -------
         DataStoreRecord or DataStoreRecordArray or DataStoreRecordArray2D
         """
+        if isinstance(value, Iterable) and not isinstance(value, (str, list, tuple, np.ndarray)):
+            raise ValueError(
+                f"Value for key '{key}' is an unsupported iterable type: {type(value)}. "
+                "Only str, list, tuple, and np.ndarray are supported."
+            )
+
         if isinstance(value, DataStoreRecord):
             datastore_record = value
             datastore_record.update_parent(parent_datastore)
@@ -330,10 +338,10 @@ class DataStoreRecord:
             datastore_record = cls(parent_datastore)
             datastore_record.current_value = value
             datastore_record.var_type = str
-        elif isinstance(value, Iterable):
+        elif isinstance(value, (list, tuple, np.ndarray)):
             if (
                 (len(value) > 0)
-                and isinstance(value[0], Iterable)
+                and isinstance(value[0], (list, tuple, np.ndarray))
                 and not isinstance(value[0], str)
             ):
                 datastore_record = DataStoreRecordArray2D(parent_datastore)
