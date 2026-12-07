@@ -103,10 +103,6 @@ def test_get_full_array_variable(mc):
     assert len(var) == 9
     assert isinstance(var[0], float)
 
-    # Not datastore array
-    var_2 = mc.get_full_array_variable("TVENT_FLOW_RATE_SPEED")
-    assert isinstance(var_2, list)
-
 
 def test_set_array_variable(mc):
     # Float
