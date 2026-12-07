@@ -53,7 +53,10 @@ def _get_base_python_type(var):
     type
         The base Python type of the variable.
     """
-    if isinstance(var, str):
+    if var is None:
+        # None is a special case and should not be treated as NoneType.
+        return None
+    elif isinstance(var, str):
         return str
     elif isinstance(var, Iterable):
         # Must be after str as this is also an iterable and will be caught by the Iterable check.
