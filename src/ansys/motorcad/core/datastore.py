@@ -55,12 +55,6 @@ def _get_base_python_type(var):
     """
     if isinstance(var, str):
         return str
-    elif isinstance(var, bool):
-        return bool
-    elif isinstance(var, int):
-        return int
-    elif isinstance(var, float):
-        return float
     elif isinstance(var, Iterable):
         # Must be after str as this is also an iterable and will be caught by the Iterable check.
         if len(var) > 0:
@@ -68,7 +62,7 @@ def _get_base_python_type(var):
         else:
             return Any
     else:
-        return None
+        return type(var)
 
 
 def _convert_var_type_to_python(var_type):
