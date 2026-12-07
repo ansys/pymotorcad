@@ -40,6 +40,37 @@ class DataTypes(Enum):
     unsupported = [18, 19, 20, 21, 22, 23]
 
 
+def _get_base_python_type(var):
+    """Get the base Python type of variable.
+
+    Parameters
+    ----------
+    var : Any
+        The variable to check.
+
+    Returns
+    -------
+    type
+        The base Python type of the variable.
+    """
+    if isinstance(var, str):
+        return str
+    elif isinstance(var, bool):
+        return bool
+    elif isinstance(var, int):
+        return int
+    elif isinstance(var, float):
+        return float
+    elif isinstance(var, Iterable):
+        # Must be after str as this is also an iterable and will be caught by the Iterable check.
+        if len(var) > 0:
+            return _get_base_python_type(var[0])
+        else:
+            return Any
+    else:
+        return None
+
+
 def _convert_var_type_to_python(var_type):
     """Convert the var_type to a native Python representation.
 
@@ -275,7 +306,7 @@ class DataStoreRecord:
             datastore_record.var_type = _convert_var_type_to_python(json["var_type"])
         else:
             # Needed if Motor-CAD doesn't include var_type, or loading from a file without it
-            datastore_record.var_type = None
+            datastore_record.var_type = _get_base_python_type(datastore_record.current_value)
 
         return datastore_record
 
@@ -315,13 +346,13 @@ class DataStoreRecord:
                 datastore_record.current_value = value
                 datastore_record.array_length_2d = (len(value), len(value[0]))
                 datastore_record.is_array_2d = True
-                datastore_record.var_type = type(value[0][0]) if len(value[0]) > 0 else Any
+                datastore_record.var_type = _get_base_python_type(value)
             else:
                 datastore_record = DataStoreRecordArray(parent_datastore)
                 datastore_record.current_value = value
                 datastore_record.array_length = len(value)
                 datastore_record.is_array = True
-                datastore_record.var_type = type(value[0]) if len(value) > 0 else Any
+                datastore_record.var_type = _get_base_python_type(value)
         else:
             datastore_record = cls(parent_datastore)
             datastore_record.current_value = value
