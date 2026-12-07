@@ -45,15 +45,9 @@ def _cast_to_correct_type(value: Any, data_type: str) -> Any:
     Any
         The parameter 'value' cast to the correct type.
     """
-    # Convert all lists of int, float, and bool to numpy arrays.
     if type(value) is list:
-        match data_type:
-            case "int":
-                value = [int(val) for val in value]
-            case "float":
-                value = [float(val) for val in value]
-            case "bool":
-                value = [bool(val) for val in value]
+        # If value is a list, cast each element of the list to the correct type.
+        value = [_cast_to_correct_type(val, data_type) for val in value]
     # Cast to int, float, and bool
     elif data_type == "int":
         value = int(value)

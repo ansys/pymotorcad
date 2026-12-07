@@ -190,6 +190,9 @@ def test_set_dict_of_variables(mc):
 
 def test_get_set_array_variable_2d(mc):
     test_value = 10
+    # Set up the 2D array dimensions
+    mc.set_variable("ConductorCols_Left", 4)
+    mc.set_variable("MaxConductorRows_L", 4)
 
     save_value = mc.get_array_variable_2d("ConductorCentre_L_x", 2, 2)
 
