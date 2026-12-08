@@ -293,3 +293,5 @@ def test_get_datastore_from_json():
     assert set(filtered) == {"var_empty", "var_null", "var_string", "var_no_var_type"}
     settings = datastore.filter_variables(inout_types=[DataTypes.settings])
     assert set(settings) == {"var_string", "var_no_var_type"}
+
+    datastore_json = datastore.to_json()
