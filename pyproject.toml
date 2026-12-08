@@ -41,7 +41,8 @@ tests = [
     "pytest-cov==7.1.0",
     "ansys.platform.instancemanagement>=1.0.2",
     "matplotlib>=3.6.3",
-    "scipy"
+    "scipy",
+    "numpy>2.0"
 ]
 doc = [
     "Sphinx==9.0.4",

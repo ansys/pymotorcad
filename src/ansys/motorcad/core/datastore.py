@@ -24,11 +24,20 @@
 
 from collections.abc import Iterable
 from enum import Enum
+import math
+import sys
 from typing import Any
 
-import numpy as np
+try:
+    import numpy as np
 
-supported_iters = (list, tuple, np.ndarray)
+    supported_iters = (list, tuple, np.ndarray)
+    int_types = (int, np.int8, np.int16, np.int32, np.int64)
+    float_types = (float, np.float16, np.float32, np.float64)
+except ImportError:
+    supported_iters = (list, tuple)
+    int_types = (int,)
+    float_types = (float,)
 
 
 class DataTypes(Enum):
@@ -115,9 +124,9 @@ def _convert_var_type_to_motorcad(python_type):
     """
     if python_type is type(None):
         return 0  # varEmpty
-    elif python_type in [int, np.int8, np.int16, np.int32, np.int64]:
+    elif python_type in int_types:
         return 3  # varInteger
-    elif python_type in [float, np.float32, np.float64]:
+    elif python_type in float_types:
         return 5  # varDouble
     elif python_type is str:
         return 256  # varString
@@ -142,14 +151,11 @@ def _check_serializable_input(value: Any) -> Any:
     """
 
     def ensure_finite(input_var):
-        return_var = input_var
-
-        if isinstance(input_var, float):
-            # isfinite returns false if NaN or Inf
-            if not np.isfinite(input_var):
-                return_var = np.nan_to_num(input_var)
-
-        return return_var
+        if isinstance(input_var, float) and not math.isfinite(input_var):
+            if math.isnan(input_var):
+                return 0.0
+            return math.copysign(sys.float_info.max, input_var)
+        return input_var
 
     if isinstance(value, supported_iters):
         return [_check_serializable_input(element) for element in value]
