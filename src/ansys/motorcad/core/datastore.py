@@ -124,7 +124,7 @@ def _convert_var_type_to_motorcad(python_type):
     elif python_type is bool:
         return 11  # varBoolean
     else:
-        raise ValueError(f"Unsupported Python type: {python_type}")
+        return 12  # varVariant (default for unsupported or unknown types)
 
 
 def _check_serializable_input(value: Any) -> Any:
