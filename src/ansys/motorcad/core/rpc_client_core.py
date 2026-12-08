@@ -823,9 +823,11 @@ class _MotorCADConnection:
             else:
                 success = response["result"]["success"]
 
-            if (method == "CheckIfGeometryIsValid") or (
-                method == "CheckIfGeometryIsValidWithContext"
-            ):
+            is_geometry_check = method in (
+                "CheckIfGeometryIsValid",
+                "CheckIfGeometryIsValidWithContext",
+            )
+            if is_geometry_check:
                 # This doesn't have the normal success var
                 success_value = 1
             else:
@@ -872,7 +874,11 @@ class _MotorCADConnection:
 
                 self._last_error_message = error_message
 
-                self._raise_if_allowed(error_message)
+                if is_geometry_check:
+                    # An invalid geometry is a result to report, not a failure
+                    warnings.warn(error_message, MotorCADWarning)
+                else:
+                    self._raise_if_allowed(error_message)
 
             # Warning message only exists in response from Motor-CAD version >= 24R1
             if "warningMessage" in response["result"]:
