@@ -258,10 +258,8 @@ def test_get_datastore(mc):
         ("text", False, False),
         ([1, 2], True, False),
         ((1, 2), True, False),
-        (np.array([1, 2]), True, False),
         ([[1, 2], [3, 4]], False, True),
         (((1, 2), (3, 4)), False, True),
-        (np.array([[1, 2], [3, 4]]), False, True),
     ],
 )
 def test_datastore_from_dict_supported_iterables(value, is_array, is_array_2d):

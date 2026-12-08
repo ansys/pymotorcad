@@ -26,9 +26,7 @@ from collections.abc import Iterable
 from enum import Enum
 from typing import Any
 
-import numpy as np
-
-supported_iters = (list, tuple, np.ndarray)
+supported_iters = (list, tuple)
 
 
 class DataTypes(Enum):
@@ -115,9 +113,9 @@ def _convert_var_type_to_motorcad(python_type):
     """
     if python_type is type(None):
         return 0  # varEmpty
-    elif python_type in [int, np.int8, np.int16, np.int32, np.int64]:
+    elif python_type is int:
         return 3  # varInteger
-    elif python_type in [float, np.float32, np.float64]:
+    elif python_type is float:
         return 5  # varDouble
     elif python_type is str:
         return 256  # varString
@@ -125,42 +123,6 @@ def _convert_var_type_to_motorcad(python_type):
         return 11  # varBoolean
     else:
         return 12  # varVariant (default for unsupported or unknown types)
-
-
-def _check_serializable_input(value: Any) -> Any:
-    """Convert input value to a serializable type.
-
-    Parameters
-    ----------
-    value: Any
-        The input value to change to a serializable type.
-
-    Returns
-    -------
-    Any
-        The input value as a serializable type.
-    """
-
-    def ensure_finite(input_var):
-        return_var = input_var
-
-        if isinstance(input_var, float):
-            # isfinite returns false if NaN or Inf
-            if not np.isfinite(input_var):
-                return_var = np.nan_to_num(input_var)
-
-        return return_var
-
-    if isinstance(value, supported_iters):
-        return [_check_serializable_input(element) for element in value]
-    else:
-        value = ensure_finite(value)
-        if isinstance(value, np.integer):
-            return int(value)
-        elif isinstance(value, np.floating):
-            return float(value)
-        else:
-            return value
 
 
 class DataStoreRecord:
@@ -265,8 +227,8 @@ class DataStoreRecord:
         dict
         """
         record_dict = {
-            "current_value": _check_serializable_input(self.current_value),
-            "default_value": _check_serializable_input(self.default_value),
+            "current_value": self.current_value,
+            "default_value": self.default_value,
             "units": self.units,
             "input_or_output_type": self.input_or_output_type,
             "record_name": self.record_name,
@@ -364,7 +326,7 @@ class DataStoreRecord:
         if isinstance(value, Iterable) and not isinstance(value, (str, *supported_iters)):
             raise ValueError(
                 f"Value for key '{key}' is an unsupported iterable type: {type(value)}. "
-                "Only str, list, tuple, and np.ndarray are supported."
+                f"Only str, and {supported_iters} are supported."
             )
 
         if isinstance(value, DataStoreRecord):
