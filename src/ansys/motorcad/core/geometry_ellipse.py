@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -569,7 +569,7 @@ class Ellipse(_BaseEllipse):
 
             # In the case that an arc section with depth less than that of a circular arc
             # is required, the angle is incremented by 90 degrees. This essentially makes
-            # certain the major axis remains the x-axis, letting one re-use old calculations
+            # certain the major axis remains the x-axis, letting one reuse old calculations
             # for that case. The major axis is perpendicular to the supplied angle
             if axis_length < threshold_radius:
                 angle += 90
