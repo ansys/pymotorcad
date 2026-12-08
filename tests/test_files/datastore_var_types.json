@@ -58,6 +58,25 @@
       "is_array_2d": false,
       "use_max_value": false,
       "use_min_value": false
+    },
+    {
+        "activex_name": "CustomThermalLimitName_Lab",
+        "alternative_activex_name": "xxx",
+        "array_length": 0,
+        "array_length_ref": "",
+        "current_value": [],
+        "default_value": null,
+        "dynamic": false,
+        "file_section": "",
+        "input_or_output_type": null,
+        "is_array": true,
+        "is_array_2d": false,
+        "max_value": null,
+        "min_value": null,
+        "record_name": "CustomThermalLimitName_Lab",
+        "units": null,
+        "use_max_value": false,
+        "use_min_value": false
     }
   ]
 }

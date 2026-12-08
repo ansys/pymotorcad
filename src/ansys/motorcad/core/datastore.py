@@ -26,6 +26,8 @@ from collections.abc import Iterable
 from enum import Enum
 from typing import Any
 
+supported_iters = (list, tuple)
+
 
 class DataTypes(Enum):
     """enumerators of Input/Output category for datastore filtering."""
@@ -53,12 +55,9 @@ def _get_base_python_type(var):
     type
         The base Python type of the variable.
     """
-    if var is None:
-        # None is a special case and should not be treated as NoneType.
-        return None
-    elif isinstance(var, str):
+    if isinstance(var, str):
         return str
-    elif isinstance(var, Iterable):
+    elif isinstance(var, supported_iters):
         # Must be after str as this is also an iterable and will be caught by the Iterable check.
         if len(var) > 0:
             return _get_base_python_type(var[0])
@@ -83,9 +82,9 @@ def _convert_var_type_to_python(var_type):
     """
     match var_type:
         case 0:  # varEmpty
-            return None
+            return type(None)
         case 1:  # varNull
-            return None
+            return type(None)
         case 3:  # varInteger
             return int
         case 5:  # varDouble
@@ -96,7 +95,7 @@ def _convert_var_type_to_python(var_type):
             return bool
         case 256:  # varString
             return str
-    return None
+    return type(None)
 
 
 def _convert_var_type_to_motorcad(python_type):
@@ -112,7 +111,7 @@ def _convert_var_type_to_motorcad(python_type):
     int
         The corresponding Motor-CAD var_type value.
     """
-    if python_type is None:
+    if python_type is type(None):
         return 0  # varEmpty
     elif python_type is int:
         return 3  # varInteger
@@ -123,7 +122,7 @@ def _convert_var_type_to_motorcad(python_type):
     elif python_type is bool:
         return 11  # varBoolean
     else:
-        raise ValueError(f"Unsupported Python type: {python_type}")
+        return 12  # varVariant (default for unsupported or unknown types)
 
 
 class DataStoreRecord:
@@ -324,6 +323,12 @@ class DataStoreRecord:
         -------
         DataStoreRecord or DataStoreRecordArray or DataStoreRecordArray2D
         """
+        if isinstance(value, Iterable) and not isinstance(value, (str, *supported_iters)):
+            raise ValueError(
+                f"Value for key '{key}' is an unsupported iterable type: {type(value)}. "
+                f"Only str, and {supported_iters} are supported."
+            )
+
         if isinstance(value, DataStoreRecord):
             datastore_record = value
             datastore_record.update_parent(parent_datastore)
@@ -333,10 +338,10 @@ class DataStoreRecord:
             datastore_record = cls(parent_datastore)
             datastore_record.current_value = value
             datastore_record.var_type = str
-        elif isinstance(value, Iterable):
+        elif isinstance(value, supported_iters):
             if (
                 (len(value) > 0)
-                and isinstance(value[0], Iterable)
+                and isinstance(value[0], supported_iters)
                 and not isinstance(value[0], str)
             ):
                 datastore_record = DataStoreRecordArray2D(parent_datastore)

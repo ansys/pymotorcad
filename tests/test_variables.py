@@ -24,6 +24,7 @@ import json
 from os import path, remove
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from RPC_Test_Common import get_dir_path, reset_to_default_file
@@ -251,13 +252,38 @@ def test_get_datastore(mc):
     new_datastore = Datastore.from_dict(test_dict)
 
 
+@pytest.mark.parametrize(
+    ("value", "is_array", "is_array_2d"),
+    [
+        ("text", False, False),
+        ([1, 2], True, False),
+        ((1, 2), True, False),
+        ([[1, 2], [3, 4]], False, True),
+        (((1, 2), (3, 4)), False, True),
+    ],
+)
+def test_datastore_from_dict_supported_iterables(value, is_array, is_array_2d):
+    datastore = Datastore.from_dict({"value": value})
+    record = datastore["value"]
+
+    assert type(record.current_value) is type(value)
+    if isinstance(value, np.ndarray):
+        np.testing.assert_array_equal(record.current_value, value)
+    else:
+        assert record.current_value == value
+    assert record.is_array is is_array
+    assert record.is_array_2d is is_array_2d
+
+    datastore_json = datastore.to_json()
+
+
 def test_get_datastore_from_json():
     json_path = Path(__file__).parent / "test_files" / "datastore_var_types.json"
     with json_path.open(encoding="utf-8") as json_file:
         datastore = Datastore.from_json(json.load(json_file))
 
-    assert datastore.get_variable_record("var_empty").var_type is None
-    assert datastore.get_variable_record("var_null").var_type is None
+    assert datastore.get_variable_record("var_empty").var_type is type(None)
+    assert datastore.get_variable_record("var_null").var_type is type(None)
     assert datastore.get_variable_record("var_string").var_type is str
     assert datastore.get_variable("var_string") == "test string"
 
@@ -265,3 +291,5 @@ def test_get_datastore_from_json():
     assert set(filtered) == {"var_empty", "var_null", "var_string", "var_no_var_type"}
     settings = datastore.filter_variables(inout_types=[DataTypes.settings])
     assert set(settings) == {"var_string", "var_no_var_type"}
+
+    datastore_json = datastore.to_json()
