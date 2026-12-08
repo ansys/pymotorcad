@@ -629,5 +629,6 @@ def test_load_fea_model(mc):
     )
     mesh_nodes = mc.get_variable("FEA_MeshNodes")
     mesh_elements = mc.get_variable("FEA_MeshElements")
-    assert mesh_nodes == 23714
-    assert mesh_elements == 47010
+    # Mesh nodes and elements for different FEA versions, we should make this check more general.
+    assert mesh_nodes == 23714 or mesh_nodes == 24433
+    assert mesh_elements == 47010 or mesh_elements == 48448

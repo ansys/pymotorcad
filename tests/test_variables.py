@@ -20,8 +20,11 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+import json
 from os import path, remove
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from RPC_Test_Common import get_dir_path, reset_to_default_file
@@ -213,16 +216,80 @@ def test_get_datastore(mc):
         file_sections=["SaturationMap"], inout_types=[DataTypes.input]
     )
     datastore_json = datastore.to_json()
+
+    assert datastore_json is not None
+
+    # Check that the variable types in the JSON match the expected types
+    params_to_check = {
+        "TVent_Shaft_Speed": 5,
+        "Python_Script": 256,
+        "NoMushConductorsDrawn": 3,
+        "IncludeWJDuctWallFriction": 11,
+    }
+    for param, expected_type in params_to_check.items():
+        # datastore_json is a dictionary with a "data_records" key that
+        # contains a list of variable records
+        for value in datastore_json["data_records"]:
+            if value["record_name"] == param:
+                assert value["var_type"] == expected_type
+                break
+
     datastore_dict = datastore.to_dict()
 
     param = datastore["TVent_Shaft_Speed"]
     test_dict = {
         "TVent_Shaft_Speed": param,  # scalar
+        "TVent_Shaft_Speed_Scalar": param.current_value,
+        "String_Test": "string_test",  # string
         "Flow_Resistance_Airgap_Duct": datastore["Flow_Resistance_Airgap_Duct"],  # DataStoreRecord
         "EWdgLayerLength_F": datastore["EWdgLayerLength_F"],  # DataStoreRecordArray
         "ConductorCentre_L_x": datastore["ConductorCentre_L_x"],  # DataStoreRecordArray2D
         "EWdgLayerLength_R": datastore_dict["EWdgLayerLength_F"],  # 1D list
         "ConductorCentre_L_y": datastore_dict["ConductorCentre_L_y"],  # 2D list
+        "empty_array": [],  # empty array
     }
 
     new_datastore = Datastore.from_dict(test_dict)
+
+
+@pytest.mark.parametrize(
+    ("value", "is_array", "is_array_2d"),
+    [
+        ("text", False, False),
+        ([1, 2], True, False),
+        ((1, 2), True, False),
+        ([[1, 2], [3, 4]], False, True),
+        (((1, 2), (3, 4)), False, True),
+    ],
+)
+def test_datastore_from_dict_supported_iterables(value, is_array, is_array_2d):
+    datastore = Datastore.from_dict({"value": value})
+    record = datastore["value"]
+
+    assert type(record.current_value) is type(value)
+    if isinstance(value, np.ndarray):
+        np.testing.assert_array_equal(record.current_value, value)
+    else:
+        assert record.current_value == value
+    assert record.is_array is is_array
+    assert record.is_array_2d is is_array_2d
+
+    datastore_json = datastore.to_json()
+
+
+def test_get_datastore_from_json():
+    json_path = Path(__file__).parent / "test_files" / "datastore_var_types.json"
+    with json_path.open(encoding="utf-8") as json_file:
+        datastore = Datastore.from_json(json.load(json_file))
+
+    assert datastore.get_variable_record("var_empty").var_type is type(None)
+    assert datastore.get_variable_record("var_null").var_type is type(None)
+    assert datastore.get_variable_record("var_string").var_type is str
+    assert datastore.get_variable("var_string") == "test string"
+
+    filtered = datastore.filter_variables(inout_types=[DataTypes.settings, DataTypes.input])
+    assert set(filtered) == {"var_empty", "var_null", "var_string", "var_no_var_type"}
+    settings = datastore.filter_variables(inout_types=[DataTypes.settings])
+    assert set(settings) == {"var_string", "var_no_var_type"}
+
+    datastore_json = datastore.to_json()
