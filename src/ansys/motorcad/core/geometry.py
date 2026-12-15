@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,14 +21,19 @@
 # SOFTWARE.
 
 """Function for ``Motor-CAD geometry`` not attached to Motor-CAD instance."""
+
 from cmath import polar, rect
 from copy import deepcopy
 from enum import Enum
-from math import acos, atan2, cos, degrees, fabs, floor, inf, isclose, radians, sin, sqrt
+from math import acos, atan2, comb, cos, degrees, fabs, floor, inf, isclose, radians, sin, sqrt
 import warnings
 from warnings import warn
 
+import ansys.motorcad.core
+from ansys.motorcad.core.geometry_extrusion import ExtrusionBlockList
+
 GEOM_TOLERANCE = 1e-6
+COMPONENTOWNER_GEOMETRYENGINE = 2
 
 
 class RegionType(Enum):
@@ -46,6 +51,7 @@ class RegionType(Enum):
     stator_duct = "Stator Duct"
     housing = "Housing"
     housing_magnetic = "Magnetic Housing"
+    stator_frame = "Stator Support Frame"
     stator_impreg = "Stator Impreg"
     impreg_gap = "Impreg Gap"
     stator_copper = "Stator Copper"
@@ -55,6 +61,7 @@ class RegionType(Enum):
     stator_separator = "Stator slot separator"
     coil_insulation = "Coil Insulation"
     stator_air = "Stator Air"
+    endwinding = "End Winding"
     rotor_hub = "Rotor hub"
     rotor_air = "Rotor Air"
     rotor_air_exc_liner = "Rotor Air (excluding liner area)"
@@ -70,6 +77,7 @@ class RegionType(Enum):
     rotor_copper = "Rotor Copper"
     rotor_impreg = "Rotor Impreg"
     shaft = "Shaft"
+    shaft_hole = "Shaft Hole"
     axle = "Axle"
     rotor_duct = "Rotor Duct"
     magnet = "Magnet"
@@ -93,10 +101,21 @@ class RegionType(Enum):
     airgap = "Airgap"
     dxf_import = "DXF Import"
     impreg_loss_lot_ac_loss = "Stator Proximity Loss Slot"
+    surrounding_air = "Surrounding air"
     adaptive = "Adaptive Region"
+    no_type = "No type"
+    rotor_bar = "Rotor Bar"
 
 
 RegionType.slot_area_stator_deprecated.__doc__ = "Only for use with Motor-CAD 2025.1 and earlier"
+
+
+class MagnetisationDirection(Enum):
+    """Provides an enumeration for storing Motor-CAD magnetisation direction."""
+
+    parallel = 0
+    radial = 1
+    function = 2
 
 
 class Region(object):
@@ -104,24 +123,44 @@ class Region(object):
 
     Parameters
     ----------
-    region_type: RegionType
-        Type of region
+    region_type: RegionType or str
+        Type of region. String must be a valid RegionType.
     motorcad_instance: ansys.motorcad.core.MotorCAD
         Motor-CAD instance currently connected
     """
 
     def __init__(self, region_type=RegionType.adaptive, motorcad_instance=None):
         """Initialise Region."""
+        # handle the case where region_type is not a RegionType
         if not isinstance(region_type, RegionType):
-            warnings.warn(
-                "The first parameter of creating a new region has changed to region_type."
-                " Please use named parameters ```Region(motorcad_instance=mc``` and add a"
-                " region type"
-            )
-            # Try and catch case where user has added Motor-CAD instance without using named param
-            motorcad_instance = region_type
-            region_type = None
+            # if a string has been provided, try to set the region_type to this string
+            if isinstance(region_type, str):
+                try:
+                    # valid RegionType attributes will be set based on the string
+                    region_type = getattr(RegionType, region_type)
+                except Exception as e:
+                    raise Exception(
+                        f"{region_type} is not a valid RegionType. Please provide"
+                        f" a valid RegionType."
+                    )
+            # Try and catch case where user has added Motor-CAD instance without using named
+            # parameters
+            elif isinstance(region_type, ansys.motorcad.core.MotorCAD):
+                warnings.warn(
+                    "The first parameter of creating a new region has changed to region_type."
+                    " Please use named parameters ```Region(motorcad_instance=mc``` and add a"
+                    " region type"
+                )
+                motorcad_instance = region_type
+                region_type = region_type = RegionType.adaptive
+            # if any other type of object is provided, raise an exception.
+            else:
+                raise Exception(
+                    f"{region_type} is not a valid RegionType. Please provide a valid "
+                    f"RegionType."
+                )
 
+        # warn the user if they have not provided a specific region_type other than adaptive
         elif region_type == RegionType.adaptive:
             warnings.warn(
                 "It is strongly recommended to set a region_type when creating new regions."
@@ -131,7 +170,7 @@ class Region(object):
         self._name = ""
         self._base_name = ""
         self._material = "air"
-        self._colour = (0, 0, 0)
+        self._colour = (255, 255, 255)
         self._area = 0.0
         self._centroid = Coordinate(0, 0)
         self._region_coordinate = Coordinate(0, 0)
@@ -142,9 +181,12 @@ class Region(object):
         self._motorcad_instance = motorcad_instance
         self._region_type = region_type
         self._mesh_length = 0
-        self._linked_region = None
+        self._linked_region_names = []
+        self._extrusion_blocks = ExtrusionBlockList()
         self._singular = False
         self._lamination_type = ""
+
+        self._raw_region = dict()
 
     def __eq__(self, other):
         """Override the default equals implementation for Region."""
@@ -160,6 +202,50 @@ class Region(object):
             and self._duplications == other._duplications
             and self._entities == other._entities
         )
+
+    def _get_new_object_of_type_self(self):
+        """Return self object."""
+        if self.region_type and self.region_type != RegionType.magnet:
+            return type(self)(region_type=self.region_type)
+        else:
+            return type(self)()
+
+    def __copy__(self):
+        """Override default copy behaviour."""
+        copied_object = self._get_new_object_of_type_self()
+        copied_object.__dict__.update(self.__dict__)
+
+        # We don't want to copy raw json to a new region
+        # This could contain settings not visible or editable from PyMotorCAD object
+        copied_object._raw_region = dict()
+
+        return copied_object
+
+    def __deepcopy__(self, memo):
+        """Override default deepcopy behaviour."""
+
+        def override_close_motorcad_on_exit():
+            return False
+
+        copied_object = self._get_new_object_of_type_self()
+
+        memo[id(self)] = copied_object
+        for k, v in self.__dict__.items():
+            setattr(copied_object, k, deepcopy(v, memo))  # Copy over attributes
+
+        # We don't want to copy raw json to a new region
+        # This could contain settings not visible or editable from PyMotorCAD object
+        copied_object._raw_region = dict()
+
+        # Motor-CAD instance should not be duplicated.
+        # Don't want this getting closed if this region goes out of scope.
+        if copied_object._motorcad_instance is not None:
+            copied_object._motorcad_instance.connection._close_motorcad_on_exit = (
+                override_close_motorcad_on_exit
+            )
+            copied_object._motorcad_instance = self._motorcad_instance
+
+        return copied_object
 
     @classmethod
     def from_coordinate_list(cls):
@@ -204,6 +290,23 @@ class Region(object):
         for count, entity in enumerate(polyline):
             self.insert_entity(index + count, entity)
 
+    def is_closed(self):
+        """Check whether Region's entities are closed.
+
+        Returns
+        -------
+        Boolean
+            Whether Region is closed
+        """
+        if len(self.entities) > 0:
+            # Make sure all adjacent entities have a point in common
+            return all(
+                get_entities_have_common_coordinate(self.entities[i - 1], self.entities[i])
+                for i in range(0, len(self.entities))
+            )
+        else:
+            return False
+
     def remove_entity(self, entity_remove):
         """Remove the entity from the region.
 
@@ -240,6 +343,86 @@ class Region(object):
         # Set the region object entities to be the list of replacement region entities
         self._entities = deepcopy(replacement_region.entities)
 
+    def extend_entity(
+        self, entity_index, distance=None, fraction=None, factor=None, extend_from_end=True
+    ):
+        """Extend an Entity of a Region by a given distance.
+
+        The Entity will be extended by keeping
+        the start point fixed and shifting the end point unless extend_from_end is False. If
+        extend_from_end is False, the end point will be kept fixed and the start point will be
+        shifted instead. Tip: to extend from both ends, you can use the method twice.
+
+        Parameters
+        ----------
+        entity_index : int
+            Index of the Region Entity that is to be extended.
+        distance : float
+            Absolute distance to extend the Entity by. If negative, the Entity will be shortened.
+        fraction : float
+            Fractional distance to extend the Entity by. If negative, the Entity will be shortened.
+        factor : float
+            Factor to extend the Entity length to. The new Entity length will be the original
+            length multiplied by the factor. If less than 1, the Entity will be shortened.
+        extend_from_end : bool
+            If True, start point is unchanged and end point is shifted. If False, end point is
+            unchanged and start point is fixed.
+
+        """
+        if type(extend_from_end) == bool:
+            if extend_from_end:
+                point = self.entities[entity_index].end
+            else:
+                point = self.entities[entity_index].start
+        else:
+            raise TypeError(
+                f"The argument 'extend_from_end' must be a boolean type (True or " f"False)."
+            )
+
+        # if multiple optional arguments are provided, precedence is taken in the order: distance,
+        # fraction, factor:
+        if distance and fraction or distance and factor:
+            warn(f"More than one optional argument provided, using distance = {distance} mm.")
+            self.extend_entity(entity_index, distance=distance, extend_from_end=extend_from_end)
+            return
+
+        elif fraction and factor:
+            warn(f"More than one optional argument provided, using fraction = {fraction}.")
+            self.extend_entity(entity_index, fraction=fraction, extend_from_end=extend_from_end)
+            return
+
+        elif distance:
+            if distance <= -self.entities[entity_index].length:
+                raise ValueError(
+                    "Invalid distance provided. Cannot shorten entity by more than "
+                    "original length."
+                )
+            new_point = self.entities[entity_index].get_coordinate_from_distance(
+                point, distance=-distance
+            )
+        elif fraction:
+            if fraction <= -1:
+                raise ValueError(
+                    "Invalid fraction provided. Cannot shorten entity by more than "
+                    "original length."
+                )
+            new_point = self.entities[entity_index].get_coordinate_from_distance(
+                point, fraction=-fraction
+            )
+        elif factor:
+            if factor < 0:
+                factor = -factor
+            new_point = self.entities[entity_index].get_coordinate_from_distance(
+                point, fraction=1 - factor
+            )
+        else:
+            raise ValueError(f"Please provide either a distance, fraction or factor.")
+
+        if extend_from_end:
+            self.edit_point(self.entities[entity_index].end, new_point)
+        else:
+            self.edit_point(self.entities[entity_index].start, new_point)
+
     # method to receive region from Motor-CAD and create python object
     @classmethod
     def _from_json(cls, json, motorcad_instance=None):
@@ -257,10 +440,6 @@ class Region(object):
 
         if is_magnet:
             new_region = RegionMagnet(motorcad_instance)
-            new_region._magnet_angle = json["magnet_angle"]
-            new_region._br_multiplier = json["magnet_magfactor"]
-            new_region._magnet_polarity = json["magnet_polarity"]
-            new_region._br_magnet = json["magnet_br_value"]
         else:
             if has_region_type:
                 new_region = cls(
@@ -269,37 +448,46 @@ class Region(object):
             else:
                 new_region = cls(motorcad_instance=motorcad_instance)
 
-        # self.Entities = json.Entities
-
-        if "name_unique" in json:
-            new_region.name = json["name_unique"]
-        else:
-            new_region.name = json["name"]
-
-        new_region._base_name = json["name"]
-        new_region.material = json["material"]
-        new_region._colour = (json["colour"]["r"], json["colour"]["g"], json["colour"]["b"])
-        new_region._area = json["area"]
-
-        new_region._centroid = Coordinate(json["centroid"]["x"], json["centroid"]["y"])
-        new_region._region_coordinate = Coordinate(
-            json["region_coordinate"]["x"], json["region_coordinate"]["y"]
-        )
-        new_region._duplications = json["duplications"]
-        new_region._entities = _convert_entities_from_json(json["entities"])
-        new_region._parent_name = json["parent_name"]
-        new_region._child_names = json["child_names"]
-
-        if "mesh_length" in json:
-            new_region._mesh_length = json["mesh_length"]
-
-        if "singular" in json:
-            new_region._singular = json["singular"]
-
-        if "lamination_type" in json:
-            new_region._lamination_type = json["lamination_type"]
+        new_region._add_parameters_from_json(json)
 
         return new_region
+
+    def _add_parameters_from_json(self, json):
+        if "name_unique" in json:
+            self._name = json["name_unique"]
+        else:
+            self._name = json["name"]
+
+        self._base_name = json["name"]
+        self.material = json["material"]
+        self._colour = (json["colour"]["r"], json["colour"]["g"], json["colour"]["b"])
+        self._area = json["area"]
+
+        self._centroid = Coordinate(json["centroid"]["x"], json["centroid"]["y"])
+        self._region_coordinate = Coordinate(
+            json["region_coordinate"]["x"], json["region_coordinate"]["y"]
+        )
+        self._duplications = json["duplications"]
+        self._entities = _convert_entities_from_json(json["entities"])
+        self._parent_name = json["parent_name"]
+        self._child_names = json["child_names"]
+
+        if "mesh_length" in json:
+            self._mesh_length = json["mesh_length"]
+
+        if "singular" in json:
+            self._singular = json["singular"]
+
+        if "lamination_type" in json:
+            self._lamination_type = json["lamination_type"]
+
+        if "linked_regions" in json:
+            self._linked_region_names = json["linked_regions"]
+
+        if "extrusion_blocks" in json:
+            self._extrusion_blocks = ExtrusionBlockList._from_json(json["extrusion_blocks"])
+
+        self._raw_region = json
 
     # method to convert python object to send to Motor-CAD
     def _to_json(self):
@@ -310,53 +498,57 @@ class Region(object):
         dict
             Geometry region json representation
         """
-        if self._region_type == RegionType.adaptive:
-            lamination_type = self._lamination_type
-        else:
-            lamination_type = ""
+        # Previous implementations had users only generally interact with the unique name,
+        # assigning it as the name attribute if possible. This behaviour is maintained for
+        # now, though it is a piece of information lost that future users may want control over
+        self._raw_region["name"] = self.name
+        if "name_unique" in self._raw_region:
+            self._raw_region["name_unique"] = self.name
+        self._raw_region["name_base"] = self._base_name
 
-        region_dict = {
-            "name": self._name,
-            "name_base": self._base_name,
-            "material": self._material,
-            "colour": {"r": self._colour[0], "g": self._colour[1], "b": self._colour[2]},
-            "area": self._area,
-            "centroid": {"x": self._centroid.x, "y": self._centroid.y},
-            "region_coordinate": {"x": self._region_coordinate.x, "y": self._region_coordinate.y},
-            "duplications": self._duplications,
-            "entities": _convert_entities_to_json(self.entities),
-            "parent_name": self._parent_name,
-            "region_type": self._region_type.value,
-            "mesh_length": self._mesh_length,
-            "on_boundary": False if self._linked_region is None else True,
-            "singular": self._singular,
-            "lamination_type": lamination_type,
+        if (
+            (("material" in self._raw_region) and (self._raw_region["material"] != self._material))
+            or ("material" not in self._raw_region)
+            or (self._material == "")
+        ):
+            # material has changed from original material, update material component owner for
+            # geometry engine to create custom material component for this region
+            self._raw_region["material_weight_component_type"] = COMPONENTOWNER_GEOMETRYENGINE
+            # unable to assume material type from user material name, set to default of "Any"
+            self._raw_region["material_weight_material_type"] = "Any"
+
+        self._raw_region["material"] = self._material
+        self._raw_region["colour"] = {
+            "r": self._colour[0],
+            "g": self._colour[1],
+            "b": self._colour[2],
         }
+        self._raw_region["area"] = self._area
+        self._raw_region["centroid"] = {"x": self._centroid.x, "y": self._centroid.y}
+        self._raw_region["region_coordinate"] = {
+            "x": self._region_coordinate.x,
+            "y": self._region_coordinate.y,
+        }
+        self._raw_region["duplications"] = self._duplications
+        self._raw_region["entities"] = _convert_entities_to_json(self.entities)
+        self._raw_region["parent_name"] = self.parent_name
+        self._raw_region["region_type"] = self._region_type.value
+        self._raw_region["mesh_length"] = self.mesh_length
+        self._raw_region["linked_regions"] = self.linked_region_names
+        self._raw_region["singular"] = self._singular
+        self._raw_region["lamination_type"] = self._lamination_type
+        self._raw_region["extrusion_blocks"] = self._extrusion_blocks._to_json()
 
-        return region_dict
+        return self._raw_region
 
-    def is_closed(self):
-        """Check whether region entities create a closed region.
+    @property
+    def name(self):
+        """Name of Region."""
+        return self._name
 
-        Returns
-        -------
-        Boolean
-            Whether region is closed
-        """
-        if len(self._entities) > 0:
-            entity_first = self._entities[0]
-            entity_last = self._entities[-1]
-
-            is_closed = get_entities_have_common_coordinate(entity_first, entity_last)
-
-            for i in range(len(self._entities) - 1):
-                is_closed = get_entities_have_common_coordinate(
-                    self._entities[i], self._entities[i + 1]
-                )
-
-            return is_closed
-        else:
-            return False
+    @name.setter
+    def name(self, value):
+        self._name = value
 
     @property
     def parent_name(self):
@@ -369,13 +561,43 @@ class Region(object):
 
     @property
     def linked_region(self):
-        """Get or set linked duplication/unite region."""
-        return self._linked_region
+        """Get linked duplication/unite region."""
+        warn("linked_region property is deprecated. Use linked_regions array", DeprecationWarning)
+        return (
+            self.motorcad_instance.get_region(self._linked_region_names[0])
+            if len(self._linked_region_names) > 0
+            else None
+        )
 
     @linked_region.setter
     def linked_region(self, region):
-        self._linked_region = region
-        region._linked_region = self
+        warn(
+            "linked_region property is deprecated. Use linked_regions.append(region)",
+            DeprecationWarning,
+        )
+        self._linked_region_names.append(region.name)
+        region._linked_region_names.append(self.name)
+
+    @property
+    def linked_regions(self):
+        """Get linked region objects for duplication/unite operations."""
+        self._check_connection()
+        return [self.motorcad_instance.get_region(name) for name in self._linked_region_names]
+
+    @linked_regions.setter
+    def linked_regions(self, regions):
+        """Set linked regions for duplication/unite operations."""
+        self._linked_region_names = [region.name for region in regions]
+
+    @property
+    def linked_region_names(self):
+        """Get linked region names for duplication/unite operations."""
+        return self._linked_region_names
+
+    @linked_region_names.setter
+    def linked_region_names(self, names):
+        """Set linked region names for duplication/unite operations."""
+        self._linked_region_names = names
 
     @property
     def singular(self):
@@ -385,6 +607,16 @@ class Region(object):
     @singular.setter
     def singular(self, singular):
         self._singular = singular
+
+    @property
+    def extrusion_blocks(self):
+        """Get extrusion blocks list.
+
+        Returns
+        -------
+        list of ExtrusionBlock
+        """
+        return self._extrusion_blocks
 
     @property
     def child_names(self):
@@ -463,12 +695,7 @@ class Region(object):
 
     @lamination_type.setter
     def lamination_type(self, lamination_type):
-        if self.region_type == RegionType.adaptive:
-            self._lamination_type = lamination_type
-        else:
-            raise Exception(
-                "It is currently only possible to set lamination type for adaptive regions"
-            )
+        self._lamination_type = lamination_type
 
     @property
     def name(self):
@@ -539,13 +766,18 @@ class Region(object):
         """Get the reference coordinate within the region."""
         return self._region_coordinate
 
+    @property
+    def duplication_angle(self):
+        """Get linked Motor-CAD instance."""
+        return 360 / self.duplications
+
     def subtract(self, region):
         """Subtract region from self, returning any additional regions.
 
         Parameters
         ----------
-        region : ansys.motorcad.core.geometry.Region
-            Motor-CAD region object
+        region : ansys.motorcad.core.geometry.Region OR list of ansys.motorcad.core.geometry.Region
+            Motor-CAD region object OR list of Motor-CAD region object
 
         Returns
         -------
@@ -553,11 +785,35 @@ class Region(object):
             list of Motor-CAD region object
         """
         self._check_connection()
-        regions = self.motorcad_instance.subtract_region(self, region)
+
+        if isinstance(region, Region):
+            regions = self.motorcad_instance.subtract_region(self, region)
+        elif isinstance(region, list) and all(isinstance(i, Region) for i in region):
+            regions = self._subtract_list(region)
+        else:
+            raise TypeError("Input must be a Region or a list of Regions.")
 
         if len(regions) > 0:
             self.update(regions[0])
             return regions[1 : len(regions)]
+
+    def _subtract_list(self, regions):
+        out_regions: list[Region] = [self]
+
+        for sub_region in regions:
+            new_out_regions: list[Region] = []
+
+            for target_region in out_regions:
+                if target_region.collides(sub_region):
+                    new_out_regions += self.motorcad_instance.subtract_region(
+                        target_region, sub_region
+                    )
+                else:
+                    new_out_regions.append(target_region)
+
+            out_regions = new_out_regions
+
+        return out_regions
 
     def unite(self, regions):
         """Unite one or more other regions with self.
@@ -573,6 +829,28 @@ class Region(object):
         self._check_connection()
         united_region = self.motorcad_instance.unite_regions(self, regions)
         self.update(united_region)
+
+    def inside_region(self, region, include_entity_overlap=True):
+        """Check whether the specified region is inside self.
+
+        Parameters
+        ----------
+        region : ansys.motorcad.core.geometry.Region
+            Motor-CAD region object
+
+        include_entity_overlap : boolean
+            Whether to consider regions that overlap to be inside each other.
+            If False, then only regions that are fully contained will be considered inside.
+
+        Returns
+        -------
+        boolean
+            True if region is inside self, False otherwise.
+        """
+        self._check_connection()
+        return self.motorcad_instance.check_region_inside_region(
+            self, region, include_entity_overlap
+        )
 
     def collides(self, regions):
         """Check whether any of the specified regions collide with self.
@@ -647,6 +925,28 @@ class Region(object):
         """
         for entity in self._entities:
             entity.translate(x, y)
+
+    def offset(self, offset):
+        """Offset Region to increase or decrease region size.
+
+        Modifies region, and returns any additional regions.
+
+        Parameters
+        ----------
+        offset : float
+            Distance to offset by. Positive will increase region size.
+        """
+        offset_regions = self.motorcad_instance.offset_region(self, offset)
+        if len(offset_regions) > 0:
+            offset_region = offset_regions[0]
+            self.update(offset_region)
+        else:
+            raise Exception("Region offset failed.")
+        additional_regions = []
+        if len(offset_regions) > 1:
+            additional_regions = offset_regions[1:]
+
+        return additional_regions
 
     def update(self, region):
         """Update class fields from another region.
@@ -740,7 +1040,7 @@ class Region(object):
                 # Check Arc is still valid
                 _ = entity.centre
 
-    def round_corner(self, corner_coordinate, radius):
+    def _round_corner(self, corner_coordinate, radius, distance_limit):
         """Round the corner of a region.
 
         The corner coordinates must already exist on two entities belonging to the region.
@@ -753,6 +1053,8 @@ class Region(object):
             Coordinate of the corner to round.
         radius : float
             Radius to round the corner by.
+        distance_limit : float
+            Maximum distance that the adjacent entities can be shortened by.
         """
         # If radius is 0, do nothing
         if radius == 0:
@@ -761,33 +1063,29 @@ class Region(object):
         # Find adjacent entities. There should be 2 entities adjacent to the corner. Going
         # anti-clockwise around the region, the entities before and after the corner will be
         # adj_entity[0] and adj_entity[1] respectively.
-        adj_entities = []
-        adj_entity_indices = []
+        adj_entities = [None, None]
+        adj_entity_indices = [None, None]
         for index in range(len(self._entities)):
             entity = self._entities[index]
-            if entity.coordinate_on_entity(corner_coordinate):
-                adj_entities.append(entity)
-                adj_entity_indices.append(index)
+            if entity.end == corner_coordinate:
+                adj_entities[0] = entity
+                adj_entity_indices[0] = index
+            elif entity.start == corner_coordinate:
+                adj_entities[1] = entity
+                adj_entity_indices[1] = index
+
         # If no adjacent entities are found, the point provided is not a corner
-        if not adj_entities:
-            raise Exception(
+        if not adj_entities[0] and not adj_entities[1]:
+            raise ValueError(
                 "Failed to find point on entity in region. "
                 "You must specify a corner in this region."
             )
         # If only one adjacent entity is found, the point provided is not a corner
-        if len(adj_entities) == 1:
-            raise Exception(
+        if not adj_entities[0] or not adj_entities[1]:
+            raise ValueError(
                 "Point found on only one entity in region. "
                 "You must specify a corner in this region."
             )
-        # If the adj_entities are the first and last entities of the region, then the entity after
-        # the corner will be found first (entity 0). In this case, swap the entities around so that
-        # adj_entity[0] is always the entity before the corner (corner is adj_entity[0].end).
-        if corner_coordinate == self._entities[len(self._entities) - 1].end:
-            adj_entities[0] = self._entities[len(self._entities) - 1]
-            adj_entities[1] = self._entities[0]
-            adj_entity_indices[0] = len(self._entities) - 1
-            adj_entity_indices[1] = 0
 
         # If we have arc rounding, we need to find the angle at the intersection of the arc and the
         # rounding arc. We don't know this position in advance, so iterate up to 100 times to find
@@ -850,24 +1148,19 @@ class Region(object):
 
         # Raise assertion if not converged, as radius probably not valid
         if converged == False:
-            raise Exception("Cannot find intersection. Check if radius is too large")
+            raise ValueError("Cannot find intersection. Check if radius is too large")
 
-        # check that the  distances by which the adjacent entities are shortened are less than the
-        # lengths of the adjacent entities.
-        for index in range(len(adj_entities)):
-            j = adj_entities[index]
-            if j.length < distance:
-                raise Exception(
-                    "Corner radius is too large for these entities. "
-                    "You must specify a smaller radius."
-                )
-        # get and set the new start and end coordinates for the adjacent entities
-        adj_entities[0].end = adj_entities[0].get_coordinate_from_distance(
-            corner_coordinate, distance
-        )
-        adj_entities[1].start = adj_entities[1].get_coordinate_from_distance(
-            corner_coordinate, distance
-        )
+        # check that the  distances by which the adjacent entities are shortened are less than
+        # the distance_limit.
+        if distance_limit < distance:
+            raise ValueError(
+                "Corner radius is too large for these entities. "
+                "You must specify a smaller radius."
+            )
+
+        # get the new start and end coordinates for the adjacent entities
+        new_point_0 = adj_entities[0].get_coordinate_from_distance(corner_coordinate, distance)
+        new_point_1 = adj_entities[1].get_coordinate_from_distance(corner_coordinate, distance)
 
         # if the internal angle of the corner is more than 180, a negative radius must be applied
         if corner_internal_angle > 180:
@@ -876,10 +1169,87 @@ class Region(object):
             e = 1
 
         # create the round corner arc and insert at the index after the first adjacent entity.
-        corner_arc = Arc(adj_entities[0].end, adj_entities[1].start, radius=e * radius)
+        try:
+            corner_arc = Arc(new_point_0, new_point_1, radius=e * radius)
+        except Exception as e:
+            if "It is not possible to draw an arc with this geometry" in str(e):
+                raise ValueError(
+                    "Corner radius is too large for these entities. "
+                    "You must specify a smaller radius."
+                )
+            else:
+                raise e
+
         self.insert_entity(adj_entity_indices[0] + 1, corner_arc)
 
-    def round_corners(self, corner_coordinates, radius):
+        # set the new start and end coordinates for the adjacent entities
+        adj_entities[0].end = new_point_0
+        adj_entities[1].start = new_point_1
+
+    def round_corner(self, corner_coordinate, radius, maximise=True):
+        """Round the corner of a region.
+
+        The corner coordinates must already exist on two entities belonging to the region.
+        The two entities adjacent to the corner are shortened, and an arc is created between
+        them.
+
+        Parameters
+        ----------
+        corner_coordinate : ansys.motorcad.core.geometry.Coordinate
+            Coordinate of the corner to round.
+        radius : float
+            Radius to round the corner by.
+        maximise : bool
+            Whether to maximise the possible radius if the radius provided is too large.
+        """
+        # get the lengths of the original adjacent entities before any corner rounding
+        adj_entity_lengths = []
+        for entity in self._entities:
+            if entity.end == corner_coordinate or entity.start == corner_coordinate:
+                adj_entity_lengths.append(entity.length)
+        # find the limit for how much an adjacent entity may be shortened by:
+        distance_limit = 10000
+        for length in adj_entity_lengths:
+            if length < distance_limit:
+                distance_limit = length
+
+        # if the corner radius is too large, an exception will be raised
+        if not maximise:
+            # round the corner
+            self._round_corner(corner_coordinate, radius, distance_limit)
+        # if the corner radius is too large, maximise the corner radius that is short enough for
+        # the adjacent entities. The adjacent entities can only be shortened to half the original
+        # entity length before any corner rounding
+        else:
+            try:
+                # try to round the corner with the specified radius
+                self._round_corner(corner_coordinate, radius, distance_limit)
+            except ValueError as e:
+                if "Corner radius is too large for these entities" in str(e):
+                    new_corner_radius = round(radius, 1)
+                    # iterate 100 times to find a maximum suitable corner radius
+                    for iteration in range(100):
+                        # subtract 0.1 mm from the previous corner radius that was tried
+                        new_corner_radius -= 0.1
+                        try:
+                            # try to round the corner with the new shorter radius
+                            self._round_corner(corner_coordinate, new_corner_radius, distance_limit)
+                            break
+                        except ValueError as e:
+                            if "Corner radius is too large for these entities" in str(e):
+                                # try 100 iterations
+                                if iteration < 99:
+                                    pass
+                                # if the radius is still too large on the final iteration, raise
+                                # the exception
+                                else:
+                                    raise e
+                # if any other exception is raised by the corner rounding attempt, raise the
+                # exception
+                else:
+                    raise e
+
+    def round_corners(self, corner_coordinates, radius, maximise=True):
         """Round multiple corners of a region.
 
         Each corner coordinate must already exist on two entities belonging to the region.
@@ -892,9 +1262,77 @@ class Region(object):
             List of coordinates of the corners to round.
         radius : float
             Radius to round the corners by.
+        maximise : bool
+            Whether to maximise the possible radius of each corner if the radius provided is too
+            large.
         """
-        for corner in corner_coordinates:
-            self.round_corner(corner, radius)
+        # if the corner radius is too large, an exception will be raised
+        if not maximise:
+            # get the original entities before any corner rounding has been done
+            entities_orig = deepcopy(self._entities)
+            # apply the rounding to each corner in turn
+            for corner in corner_coordinates:
+                # get the lengths of the original adjacent entities before any corner rounding
+                adj_entity_lengths = []
+                for index in range(len(entities_orig)):
+                    entity = entities_orig[index]
+                    if entity.end == corner or entity.start == corner:
+                        adj_entity_lengths.append(entity.length)
+
+                # find the distance limit that the adjacent entities can be shortened by
+                distance_limit = 10000
+                for index in range(len(adj_entity_lengths)):
+                    if adj_entity_lengths[index] < distance_limit:
+                        distance_limit = adj_entity_lengths[index]
+
+                # round the corner
+                self._round_corner(corner, radius, distance_limit / 2)
+        # if the corner radius is too large, maximise the corner radius that is short enough for
+        # the adjacent entities. The adjacent entities can only be shortened to half the original
+        # entity length before any corner rounding
+        else:
+            # get the original entities before any corner rounding has been done
+            entities_orig = deepcopy(self._entities)
+            # apply the rounding to each corner in turn
+            for corner in corner_coordinates:
+                # get the lengths of the original adjacent entities before any corner rounding
+                adj_entity_lengths = []
+                for index in range(len(entities_orig)):
+                    entity = entities_orig[index]
+                    if entity.end == corner or entity.start == corner:
+                        adj_entity_lengths.append(entity.length)
+                # find the distance limit that the adjacent entities can be shortened by
+                distance_limit = 10000
+                for index in range(len(adj_entity_lengths)):
+                    if adj_entity_lengths[index] < distance_limit:
+                        distance_limit = adj_entity_lengths[index]
+                try:
+                    # try to round the corner with the specified radius
+                    self._round_corner(corner, radius, distance_limit / 2)
+                except ValueError as e:
+                    if "Corner radius is too large for these entities" in str(e):
+                        new_corner_radius = round(radius, 1)
+                        # iterate 100 times to find a maximum suitable corner radius
+                        for iteration in range(100):
+                            # subtract 0.1 mm from the previous corner radius that was tried
+                            new_corner_radius -= 0.1
+                            try:
+                                # try to round the corner with the new shorter radius
+                                self._round_corner(corner, new_corner_radius, distance_limit / 2)
+                                break
+                            except ValueError as e:
+                                if "Corner radius is too large for these entities" in str(e):
+                                    # try 100 iterations
+                                    if iteration < 99:
+                                        pass
+                                    # if the radius is still too large on the final iteration, raise
+                                    # the exception
+                                    else:
+                                        raise e
+                    # if any other exception is raised by the corner rounding attempt, raise the
+                    # exception
+                    else:
+                        raise e
 
     def limit_arc_chord(self, max_chord_height):
         """Limit the chord height for arcs in a region.
@@ -967,6 +1405,24 @@ class Region(object):
 
         return None
 
+    def split_about_entity(self, entity):
+        """Split self about the entity, updates self and then returns the other split regions.
+
+        Parameters
+        ----------
+        entity: ansys.motorcad.core.geometry.Line or ansys.motorcad.core.geometry.Arc
+
+        Returns
+        -------
+        list of ansys.motorcad.core.geometry.Region split about the entity
+        """
+        self._check_connection()
+        regions = self.motorcad_instance.split_region_about_entity(self, entity)
+
+        if len(regions) > 0:
+            self.update(regions[0])
+            return regions[1 : len(regions)]
+
 
 class RegionMagnet(Region):
     """Create magnet geometry region.
@@ -981,9 +1437,25 @@ class RegionMagnet(Region):
         """Initialise Magnet Region."""
         super().__init__(RegionType.magnet, motorcad_instance)
         self._magnet_angle = 0.0
-        self._br_multiplier = 0.0
+        self._br_multiplier = 1.0
         self._br_magnet = 0.0
         self._magnet_polarity = ""
+        self.magnetisation_direction = MagnetisationDirection.parallel
+        self.magnetisation_function_amplitude = ""
+        self.magnetisation_function_angle = ""
+
+    def _add_parameters_from_json(self, json):
+        self._magnet_angle = json["magnet_angle"]
+        self._br_multiplier = json["magnet_magfactor"]
+        self._magnet_polarity = json["magnet_polarity"]
+        self._br_magnet = json["magnet_br_value"]
+
+        if "magnetisation_direction" in json:
+            self.magnetisation_direction = MagnetisationDirection(json["magnetisation_direction"])
+            self.magnetisation_function_amplitude = json["magnetisation_function_amplitude"]
+            self.magnetisation_function_angle = json["magnetisation_function_angle"]
+
+        super()._add_parameters_from_json(json)
 
     def _to_json(self):
         """Convert from a Python class to a JSON object.
@@ -998,6 +1470,9 @@ class RegionMagnet(Region):
         region_dict["magnet_magfactor"] = self._br_multiplier
         region_dict["magnet_angle"] = self._magnet_angle
         region_dict["magnet_polarity"] = self._magnet_polarity
+        region_dict["magnetisation_direction"] = self.magnetisation_direction.value
+        region_dict["magnetisation_function_amplitude"] = self.magnetisation_function_amplitude
+        region_dict["magnetisation_function_angle"] = self.magnetisation_function_angle
 
         return region_dict
 
@@ -1197,6 +1672,20 @@ class Coordinate(object):
         self.x += x
         self.y += y
 
+    def distance(self, other):
+        """Find the distance to a coordinate.
+
+        Parameters
+        ----------
+        other: Coordinate
+            Find distance to this point.
+
+        Returns
+        -------
+        float
+        """
+        return abs(other - self)
+
     @classmethod
     def from_polar_coords(cls, radius, theta):
         """Create Coordinate from polar coordinates.
@@ -1326,6 +1815,73 @@ class Entity(object):
         else:
             return None
 
+    def extend(self, distance=None, fraction=None, factor=None, extend_from_end=True):
+        """Extend an Entity object by a given distance.
+
+        The Entity will be extended by keeping the
+        start point fixed and shifting the end point unless extend_from_end is False. If
+        extend_from_end is False, the end point will be kept fixed and the start point will be
+        shifted instead. Tip: To extend from both ends, you can use the method twice.
+
+        Parameters
+        ----------
+        distance : float
+            Absolute distance to extend the Entity by. If negative, the Entity will be shortened.
+        fraction : float
+            Fractional distance to extend the Entity by. If negative, the Entity will be shortened.
+        factor : float
+            Factor to extend the Entity length to. The new Entity length will be the original
+            length multiplied by the factor. If less than 1, the Entity will be shortened.
+        extend_from_end : bool
+            If True, start point is unchanged and end point is shifted. If False, end point is
+            unchanged and start point is fixed.
+
+        """
+        if type(extend_from_end) == bool:
+            if extend_from_end:
+                point = self.end
+            else:
+                point = self.start
+        else:
+            raise TypeError(
+                f"The argument 'extend_from_end' must be a boolean type (True or False)."
+            )
+
+        # if multiple optional arguments are provided, precedence is taken in the order: distance,
+        # fraction, factor:
+        if distance and fraction or distance and factor:
+            warn(f"More than one optional argument provided, using distance = {distance} mm.")
+            self.extend(distance=distance, extend_from_end=extend_from_end)
+            return
+        elif fraction and factor:
+            warn(f"More than one optional argument provided, using fraction = {fraction}.")
+            self.extend(fraction=fraction, extend_from_end=extend_from_end)
+            return
+        elif distance:
+            if distance <= -self.length:
+                raise ValueError(
+                    "Invalid distance provided. Cannot shorten entity by more than "
+                    "original length."
+                )
+            new_point = self.get_coordinate_from_distance(point, distance=-distance)
+        elif fraction:
+            if fraction <= -1:
+                raise ValueError(
+                    "Invalid fraction provided. Cannot shorten entity by more than "
+                    "original length."
+                )
+            new_point = self.get_coordinate_from_distance(point, fraction=-fraction)
+        elif factor:
+            if factor < 0:
+                factor = -factor
+            new_point = self.get_coordinate_from_distance(point, fraction=1 - factor)
+        else:
+            raise ValueError(f"Please provide either a distance, fraction or factor.")
+        if extend_from_end:
+            self.end = new_point
+        else:
+            self.start = new_point
+
 
 class Line(Entity):
     """Python representation of Motor-CAD line entity based upon start and end coordinates.
@@ -1346,6 +1902,29 @@ class Line(Entity):
     def __eq__(self, other):
         """Override the default equals implementation for Line."""
         return isinstance(other, Line) and self.start == other.start and self.end == other.end
+
+    def get_bounds(self):
+        """
+        Return relevant information about the maximum and minimum x, y, and radius.
+
+        Returns: (max_radius, max_x, min_x, max_y, min_y)
+        """
+        max_radius = max(
+            Coordinate.get_polar_coords_deg(self.start)[0],
+            Coordinate.get_polar_coords_deg(self.end)[0],
+            Coordinate.get_polar_coords_deg(self.midpoint)[0],
+        )
+        xs = (self.start.x, self.end.x, self.midpoint.x)
+        ys = (self.start.y, self.end.y, self.midpoint.y)
+
+        return (max_radius, max(xs), min(xs), max(ys), min(ys))
+
+    def _to_json(self):
+        return {
+            "type": "line",
+            "start": {"x": self.start.x, "y": self.start.y},
+            "end": {"x": self.end.x, "y": self.end.y},
+        }
 
     @property
     def midpoint(self):
@@ -1495,11 +2074,21 @@ class Line(Entity):
         if ref_coordinate == self.end:
             coordinate_1 = self.end
             coordinate_2 = self.start
-        else:
+        elif ref_coordinate == self.start:
             coordinate_1 = self.start
             coordinate_2 = self.end
+        elif self.coordinate_on_entity(ref_coordinate):
+            if ref_coordinate.distance(self.start) <= ref_coordinate.distance(self.end):
+                # Ref coordinate closer to start, so go between ref and end
+                coordinate_1 = ref_coordinate
+                coordinate_2 = self.end
+            else:
+                coordinate_1 = ref_coordinate
+                coordinate_2 = self.start
+        else:
+            raise ValueError("Invalid ref_coordinate provided, it must be on the line.")
 
-        t = distance / self.length
+        t = distance / coordinate_1.distance(coordinate_2)
         x = ((1 - t) * coordinate_1.x) + (t * coordinate_2.x)
         y = ((1 - t) * coordinate_1.y) + (t * coordinate_2.y)
 
@@ -1623,6 +2212,15 @@ class _BaseArc(Entity):
             and self.centre == other.centre
             and self.radius == other.radius
         )
+
+    def _to_json(self):
+        return {
+            "type": "arc",
+            "start": {"x": self.start.x, "y": self.start.y},
+            "end": {"x": self.end.x, "y": self.end.y},
+            "centre": {"x": self.centre.x, "y": self.centre.y},
+            "radius": self.radius,
+        }
 
     @property
     def midpoint(self):
@@ -2090,6 +2688,22 @@ class Arc(_BaseArc):
             # Arc had an angle defined as greater than 180 deg
             return p_centre - Coordinate(l_x, l_y)
 
+    def get_bounds(self):
+        """
+        Return relevant information about the maximum and minimum x, y, and radius.
+
+        Returns: (max_radius, max_x, min_x, max_y, min_y)
+        """
+        max_radius = max(
+            Coordinate.get_polar_coords_deg(self.start)[0],
+            Coordinate.get_polar_coords_deg(self.end)[0],
+            Coordinate.get_polar_coords_deg(self.midpoint)[0],
+        )
+        xs = (self.start.x, self.end.x, self.midpoint.x)
+        ys = (self.start.y, self.end.y, self.midpoint.y)
+
+        return (max_radius, max(xs), min(xs), max(ys), min(ys))
+
 
 class EntityList(list):
     """Generic class for list of Entities."""
@@ -2109,6 +2723,159 @@ class EntityList(list):
         # Also reverse entity start/end points so the EntityList is continuous
         for entity in self:
             entity.reverse()
+
+    @classmethod
+    def polygon(cls, points, sort=False):
+        """Create an EntityList from a list of points, connecting them with lines.
+
+        If sort is true, a centre point roughly in the centre of the supplied points will be
+        established and lines connecting the supplied points will be drawn anticlockwise about
+        that centre.
+
+        Parameters
+        ----------
+        points : list of Coordinates or tuples
+        sort : bool
+            Reorders points to make geometry valid:
+        """
+        # conversion to Coordinates:
+        if all(isinstance(point, tuple) for point in points):
+            points_new = [0] * len(points)
+            for i, p in enumerate(points):
+                points_new[i] = Coordinate(p[0], p[1])
+            points = points_new
+
+        if sort:
+            xcentre = sum(list(point.x for point in points)) / len(points)
+            ycentre = sum(list(point.y for point in points)) / len(points)
+
+            centre = Coordinate(xcentre, ycentre)
+
+            relative_points = list(deepcopy(point) for point in points)
+            for point in relative_points:
+                point.translate(-xcentre, -ycentre)
+
+            # To make sure behaviour is well-defined for points with an equal angular coordinate
+            # the points are first by sorted by radius, greatest to least
+            sorted_points_relative = sorted(
+                relative_points, key=lambda x: x.get_polar_coords_deg()[0], reverse=True
+            )
+
+            # Sort points by radial coordinate (relative to overall average position),
+            # from least to greatest angle (angles range from -180 to 180 degrees)
+            sorted_points_relative.sort(key=lambda x: x.get_polar_coords_deg()[1])
+
+            for point in sorted_points_relative:
+                point.translate(xcentre, ycentre)
+            points = sorted_points_relative
+
+        final_list = EntityList()
+
+        # Adds the lines
+        for count, point in enumerate(points):
+            if count == len(points) - 1:
+                final_list.append(Line(point, points[0]))
+            else:
+                final_list.append(Line(point, points[count + 1]))
+        if not final_list.has_valid_geometry:
+            warnings.warn("Entered point order may result in invalid geometry.")
+        return final_list
+
+    @property
+    def is_closed(self):
+        """Check whether entities create a closed region.
+
+        Returns
+        -------
+        Boolean
+            Whether EntityList is closed
+        """
+        if len(self) > 0:
+            # Make sure all adjacent entities have a point in common
+            return all(
+                get_entities_have_common_coordinate(self[i - 1], self[i])
+                for i in range(0, len(self))
+            )
+        else:
+            return False
+
+    @property
+    def self_intersecting(self):
+        """Check whether entities intersect each other.
+
+        Returns
+        -------
+        Boolean
+            Whether entities are intersecting
+        """
+        entity_pairs = []
+        # Create a set of all non-neighbor pairs of lines/arcs in the region
+        for entity in self:
+            for entity_other in self:
+                if entity != entity_other:
+                    if (
+                        entity.start != entity_other.end and entity.end != entity_other.start
+                    ) and not (
+                        (entity, entity_other) in entity_pairs
+                        or (entity_other, entity) in entity_pairs
+                    ):
+                        entity_pairs.append((entity, entity_other))
+
+        # Check if they have any intersections
+        for entity1, entity2 in entity_pairs:
+            intersections = entity1.get_intersection(entity2)
+            if intersections is not None:
+                for intersection in intersections:
+                    if entity1.coordinate_on_entity(intersection) and entity2.coordinate_on_entity(
+                        intersection
+                    ):
+                        return True
+        return False
+
+    @property
+    def is_anticlockwise(self):
+        """Check whether EntityList is connected in an anticlockwise manner.
+
+        Returns
+        -------
+        Boolean
+            Whether EntityList is anticlockwise
+        """
+        # Checks to make sure checking direction even makes sense
+        if not (not self.self_intersecting and self.is_closed):
+            raise Exception("Entities must be closed and nonintersecting")
+
+        # Find the lowest point, as well the entities coming in and out of that point
+        points = sorted(self.points, key=lambda p: p.y)
+        lowest = points[0]
+
+        for entity in self:
+            if entity.start == lowest:
+                ent_out = entity
+            if entity.end == lowest:
+                ent_in = entity
+
+        # Determine the  angles of the entry and exit lines (arcs can make this tricky,
+        # so the angle is determined from the start and a point very near it)
+        exit_angle = Line(
+            ent_out.start, ent_out.get_coordinate_from_distance(ent_out.start, fraction=0.001)
+        ).angle
+        entry_angle = Line(
+            ent_in.end, ent_in.get_coordinate_from_distance(ent_in.end, fraction=0.001)
+        ).angle
+
+        return entry_angle > exit_angle
+
+    @property
+    def has_valid_geometry(self):
+        """Check whether geometry is valid for motorcad.
+
+        Returns
+        -------
+        Boolean
+            Whether geometry is valid for motorcad
+        """
+        return self.is_closed and (not self.self_intersecting) and self.is_anticlockwise
 
     @property
     def points(self):
@@ -2188,29 +2955,7 @@ def _convert_entities_to_json(entities):
     dict
         entities in json format
     """
-    json_entities = []
-
-    for entity in entities:
-        if isinstance(entity, Line):
-            json_entities.append(
-                {
-                    "type": "line",
-                    "start": {"x": entity.start.x, "y": entity.start.y},
-                    "end": {"x": entity.end.x, "y": entity.end.y},
-                }
-            )
-        elif isinstance(entity, Arc):
-            json_entities.append(
-                {
-                    "type": "arc",
-                    "start": {"x": entity.start.x, "y": entity.start.y},
-                    "end": {"x": entity.end.x, "y": entity.end.y},
-                    "centre": {"x": entity.centre.x, "y": entity.centre.y},
-                    "radius": entity.radius,
-                }
-            )
-
-    return json_entities
+    return [entity._to_json() for entity in entities]
 
 
 def _convert_entities_from_json(json_array):
@@ -2342,6 +3087,7 @@ def _orientation_of_three_points(c1, c2, c3):
         Coordinate 2
     c3 : ansys.motorcad.core.geometry.Coordinate
         Coordinate 3
+
     Returns
     -------
         _Orientation
@@ -2357,3 +3103,61 @@ def _orientation_of_three_points(c1, c2, c3):
     else:
         # Collinear orientation
         return _Orientation.collinear
+
+
+def _bernstein(n, v, t):
+    """Find the Bernstein polynomial value.
+
+    Parameters
+    ----------
+    n : int
+        Degree of Bernstein polynomial
+    v : int
+        Index of Bernstein polynomial
+    t : float
+        Value to calculate in range 0-1
+    Returns
+    -------
+        float
+    """
+    return comb(n, v) * t**v * (1 - t) ** (n - v)
+
+
+def get_bezier_points(control_points, num_output_points):
+    """Find a list of coordinates along a Bezier curve.
+
+    Parameters
+    ----------
+    control points : List of Coordinate
+        The control points for the Bezier curve
+    num_output_points : int
+        The number of samples along the curve
+
+    Returns
+    -------
+        List of Coordinate
+    """
+    points = []
+    num_control = len(control_points)
+
+    for output_point in range(num_output_points):
+        t = float(output_point) / (num_output_points - 1)
+        bernstein_values = []
+
+        for control_point_index in range(num_control):
+            bernstein_values.append(_bernstein(num_control - 1, control_point_index, t))
+
+        point = []
+        # Coordinates are two-dimensional
+        for dimension in range(2):
+            value = 0
+            for control_point_index, control_point in enumerate(control_points):
+                if dimension == 0:
+                    control_point_value = control_point.x
+                else:
+                    control_point_value = control_point.y
+                value = value + control_point_value * bernstein_values[control_point_index]
+            point.append(value)
+        coordinate = Coordinate(point[0], point[1])
+        points.append(coordinate)
+    return points

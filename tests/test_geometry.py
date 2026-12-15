@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,30 +21,38 @@
 # SOFTWARE.
 
 import builtins
-from copy import deepcopy
+from copy import copy, deepcopy
 import math
 from math import inf, isclose, pi, radians, sin, sqrt
+import os
 import tempfile
 
 import pytest
 
-from RPC_Test_Common import get_dir_path, reset_to_default_file
+from RPC_Test_Common import get_dir_path
 from ansys.motorcad.core import MotorCADError, geometry
+from ansys.motorcad.core.enums import MotorCADContext
 from ansys.motorcad.core.geometry import (
     GEOM_TOLERANCE,
     Arc,
     Coordinate,
+    EntityList,
     Line,
+    MagnetisationDirection,
     Region,
     RegionMagnet,
     RegionType,
     _Orientation,
     _orientation_of_three_points,
+    get_bezier_points,
     rt_to_xy,
 )
 from ansys.motorcad.core.geometry_shapes import eq_triangle_h, square, triangular_notch
-import ansys.motorcad.core.rpc_client_core as rpc_client_core
-from ansys.motorcad.core.rpc_client_core import DEFAULT_INSTANCE, set_default_instance
+from ansys.motorcad.core.rpc_client_core import (
+    DEFAULT_INSTANCE,
+    MotorCADWarning,
+    set_default_instance,
+)
 
 
 def generate_constant_region():
@@ -141,16 +149,26 @@ def test_set_get_winding_coil(mc):
 
 def test_check_if_geometry_is_valid(mc):
     # base_test_file should have valid geometry
-    mc.check_if_geometry_is_valid(0)
+    if mc.connection.check_version_at_least("2027.0"):
+        mc.check_if_geometry_is_valid(0, MotorCADContext.magnetic)
+    else:
+        mc.check_if_geometry_is_valid(0)
 
     save_slot_depth = mc.get_variable("Slot_Depth")
 
     mc.set_variable("Slot_Depth", 50)
-    with pytest.raises(MotorCADError):
-        mc.check_if_geometry_is_valid(0)
+    # Invalid geometry gives a warning rather than stopping the script
+    with pytest.warns(MotorCADWarning):
+        if mc.connection.check_version_at_least("2027.0"):
+            mc.check_if_geometry_is_valid(0, MotorCADContext.magnetic)
+        else:
+            mc.check_if_geometry_is_valid(0)
 
     # Check resetting geometry works
-    mc.check_if_geometry_is_valid(1)
+    if mc.connection.check_version_at_least("2027.0"):
+        mc.check_if_geometry_is_valid(1, MotorCADContext.magnetic)
+    else:
+        mc.check_if_geometry_is_valid(1)
 
     mc.set_variable("Slot_Depth", save_slot_depth)
 
@@ -211,7 +229,11 @@ def test_get_region(mc):
 
 
 def test_get_region_dxf(mc):
-    mc.load_dxf_file(get_dir_path() + r"\test_files\dxf_import.dxf")
+    dxf_file = os.path.join(get_dir_path(), "test_files", "dxf_import.dxf")
+    if mc.connection.check_if_feature_exists("load_dxf_file_with_context"):
+        mc.load_dxf_file(dxf_file, "Magnetic")
+    else:
+        mc.load_dxf_file(dxf_file)
     expected_region = geometry.Region(region_type=RegionType.dxf_import)
     expected_region.name = "DXFRegion_Rotor"
     expected_region.colour = (192, 192, 192)
@@ -249,9 +271,19 @@ def test_set_region(mc):
     assert returned_region == region
 
 
+def test_set_region_dxf(mc):
+    """Test setting region in Motor-CAD from DXF region."""
+    if not mc.connection.check_if_feature_exists("set_region_dxf"):
+        pytest.skip("set_region_dxf not available in this version of Motor-CAD")
+    region = generate_constant_region()
+    mc.set_region_dxf(region)
+    returned_region = mc.get_region_dxf("testing_region")
+    assert returned_region == region
+
+
 def test_load_adaptive_script(mc):
     """Test loading adaptive template script into Motor-CAD from file."""
-    filepath = get_dir_path() + r"\test_files\adaptive_templates_script.py"
+    filepath = os.path.join(get_dir_path(), "test_files", "adaptive_templates_script.py")
     # load file into Motor-CAD
     mc.load_adaptive_script(filepath)
 
@@ -265,11 +297,11 @@ def test_load_adaptive_script(mc):
 
 def test_save_adaptive_script(mc):
     """Test save adaptive template script from Motor-CAD to specified file path."""
-    filepath = get_dir_path() + r"\test_files\adaptive_templates_script.py"
+    filepath = os.path.join(get_dir_path(), "test_files", "adaptive_templates_script.py")
     mc.load_adaptive_script(filepath)
     num_lines = mc.get_variable("AdaptiveTemplates_ScriptLines")
 
-    filepath = tempfile.gettempdir() + r"\adaptive_templates_script.py"
+    filepath = os.path.join(tempfile.gettempdir(), "adaptive_templates_script.py")
     mc.save_adaptive_script(filepath)
     # sum number of lines in saved file and check against number of lines from Motor-CAD
     with open(filepath, "r") as f:
@@ -364,6 +396,8 @@ def test_region_from_json():
         "region type": RegionType.stator_copper,
         "mesh_length": 0.035,
         "singular": False,
+        "linked_regions": ["linked_region", "linked_region_1"],
+        "on_boundary": True,
     }
 
     test_region = geometry.Region(region_type=RegionType.stator_copper)
@@ -379,7 +413,14 @@ def test_region_from_json():
     test_region.parent_name = "Insulation"
     test_region._child_names = ["Duct", "Duct_1"]
     test_region.mesh_length = (0.035,)
-    test_region.singular = (False,)
+    test_region.singular = False
+    test_region._linked_region_names = ["linked_region", "linked_region_1"]
+    test_region.singular = False
+    linked_region = geometry.Region(region_type=RegionType.stator_copper)
+    linked_region.name = "linked_region"
+    linked_region_1 = geometry.Region(region_type=RegionType.stator_copper)
+    linked_region.name = "linked_region_1"
+    test_region.linked_regions = [linked_region, linked_region_1]
 
     region = geometry.Region._from_json(raw_region)
 
@@ -391,6 +432,8 @@ def test_region_to_json():
         "name": "test_region",
         "name_base": "test_region_base",
         "material": "copper",
+        "material_weight_component_type": 2,
+        "material_weight_material_type": "Any",
         "colour": {"r": 240, "g": 0, "b": 0},
         "area": 5.1,
         "centroid": {"x": 0.0, "y": 1.0},
@@ -402,7 +445,8 @@ def test_region_to_json():
         "region_type": RegionType.stator_copper.value,
         "mesh_length": 0.035,
         "singular": True,
-        "on_boundary": False,
+        "linked_regions": [],
+        "extrusion_blocks": [],
     }
 
     test_region = geometry.Region(region_type=RegionType.stator_copper)
@@ -418,26 +462,156 @@ def test_region_to_json():
     test_region.parent_name = "Insulation"
     test_region.mesh_length = 0.035
     test_region.singular = True
+    test_region.linked_regions = []
+
+    assert test_region._to_json() == raw_region
+
+    # test no material specified
+    raw_region["material"] = ""
+    del test_region._raw_region["material"]
+    test_region.material = ""
+
+    assert test_region._to_json() == raw_region
+
+    # test changing material with a previous material specified
+    raw_region["material"] = "M350-35A"
+    test_region.material = "M350-35A"
 
     assert test_region._to_json() == raw_region
 
 
 def test_region_is_closed():
     region = generate_constant_region()
-
     assert region.is_closed()
 
 
+def test_EntityList_is_closed():
+    region = generate_constant_region()
+    assert region.entities.is_closed
+
+    # Check an empty list returns as False
+    test_el1 = EntityList()
+    assert test_el1.is_closed == False
+
+    # Test an open polygon is not closed
+    test_el1.append(Line(Coordinate(0, 0), Coordinate(1, 1)))
+    test_el1.append(Line(Coordinate(1, 1), Coordinate(1, 0)))
+    test_el1.append(Line(Coordinate(1, 0), Coordinate(0.5, 0)))
+    assert test_el1.is_closed == False
+
+
+def test_EntityList_self_intersecting():
+    # Test that intersection detection works properly on arcs
+    test_el1 = EntityList()
+    test_el1.append(Arc(Coordinate(0, 1), Coordinate(1, 0), centre=Coordinate(0.6, 0.6)))
+    test_el1.append(Line(Coordinate(0.4, 0.4), Coordinate(0, 1)))
+    test_el1.append(Line(Coordinate(1, 0), Coordinate(1, 1)))
+    test_el1.append(Line(Coordinate(1, 1), Coordinate(0.4, 0.4)))
+    assert test_el1.self_intersecting == False
+
+    # Test convex polygons are not detected as intersecting
+    test_el2 = EntityList()
+    test_el2.append(Line(Coordinate(0, 3), Coordinate(0, 0)))
+    test_el2.append(Line(Coordinate(0, 0), Coordinate(2, 0)))
+    test_el2.append(Line(Coordinate(2, 0), Coordinate(2, 1)))
+    test_el2.append(Line(Coordinate(2, 1), Coordinate(1, 1)))
+    test_el2.append(Line(Coordinate(1, 1), Coordinate(1, 2)))
+    test_el2.append(Line(Coordinate(1, 2), Coordinate(2, 2)))
+    test_el2.append(Line(Coordinate(2, 2), Coordinate(2, 3)))
+    test_el2.append(Line(Coordinate(2, 3), Coordinate(0, 3)))
+    assert test_el2.self_intersecting == False
+
+    # Test intersections are properly detected
+    test_el3 = EntityList()
+    test_el3.append(Line(Coordinate(0, 0), Coordinate(1, 1)))
+    test_el3.append(Line(Coordinate(1, 1), Coordinate(0, 1)))
+    test_el3.append(Line(Coordinate(0, 1), Coordinate(1, 0)))
+    test_el3.append(Line(Coordinate(1, 0), Coordinate(0, 0)))
+    assert test_el3.self_intersecting == True
+
+
+def test_EntityList_is_anticlockwise():
+    assert generate_constant_region().entities.is_anticlockwise == True
+
+    # Test opposite winding
+    test_el2 = EntityList()
+    test_el2.append(Line(Coordinate(0, 0), Coordinate(0, 1)))
+    test_el2.append(Line(Coordinate(0, 1), Coordinate(1, 1)))
+    test_el2.append(Line(Coordinate(1, 1), Coordinate(1, 0)))
+    test_el2.append(Line(Coordinate(1, 0), Coordinate(0, 0)))
+    assert test_el2.is_anticlockwise == False
+
+    # Test that arcs with endpoints that would result in opposite ordering if connected with a line
+    # are correctly accounted for
+    test_el3 = EntityList()
+    test_el3.append(Line(Coordinate(0, 0), Coordinate(0, 2)))
+    test_el3.append(
+        Arc.from_coordinates(Coordinate(0.2, 2.4), Coordinate(-0.3, 1), Coordinate(0, 0))
+    )
+    test_el3.append(Line(Coordinate(0, 2), Coordinate(0.2, 2.4)))
+    assert test_el3.is_anticlockwise == True
+
+    # Test error detection
+    with pytest.raises(Exception, match="Entities must be closed and nonintersecting"):
+        test_el4 = EntityList()
+        test_el4.append(Line(Coordinate(0, 0), Coordinate(1, 1)))
+        test_el4.append(Line(Coordinate(1, 1), Coordinate(0, 1)))
+        test_el4.append(Line(Coordinate(0, 1), Coordinate(1, 0)))
+        test_el4.append(Line(Coordinate(1, 0), Coordinate(0, 0)))
+        test_el4.is_anticlockwise
+
+
+def test_EntityList_has_valid_geometry():
+    assert generate_constant_region().entities.has_valid_geometry == True
+
+    # Test self_intersecting
+    test_el1 = EntityList()
+    test_el1.append(Line(Coordinate(0, 0), Coordinate(1, 1)))
+    test_el1.append(Line(Coordinate(1, 1), Coordinate(0, 1)))
+    test_el1.append(Line(Coordinate(0, 1), Coordinate(1, 0)))
+    test_el1.append(Line(Coordinate(1, 0), Coordinate(0, 0)))
+    assert test_el1.has_valid_geometry == False
+
+    # Test is_anticlockwise
+    test_el2 = EntityList()
+    test_el2.append(Line(Coordinate(0, 0), Coordinate(1, 1)))
+    test_el2.append(Line(Coordinate(1, 1), Coordinate(1, 0)))
+    test_el2.append(Line(Coordinate(1, 0), Coordinate(0, 0)))
+    assert test_el2.has_valid_geometry == False
+
+    # Test is_closed
+    test_el3 = EntityList()
+    test_el3.append(Line(Coordinate(0, 0), Coordinate(1, 1)))
+    test_el3.append(Line(Coordinate(1, 1), Coordinate(1, 0)))
+    test_el3.append(Line(Coordinate(1, 0), Coordinate(0.5, 0)))
+    assert test_el3.has_valid_geometry == False
+
+
 def test_set_linked_region():
+    # depreciated functionality, here for backwards compatibility
     region = generate_constant_region()
 
     region_linked = Region(region_type=RegionType.stator)
     region_linked.name = "linked_region_test"
     # set linked region
     region.linked_region = region_linked
+    region_linked.linked_region = region
 
-    assert region._linked_region.name == region_linked.name
-    assert region_linked.linked_region.name == region.name
+    assert region_linked.name in region.linked_region_names
+    assert region.name in region_linked.linked_region_names
+
+
+def test_set_linked_regions():
+    region = generate_constant_region()
+
+    region_linked = Region()
+    region_linked.name = "linked_region_test"
+    # set linked region
+    region.linked_regions = [region_linked]
+    region_linked.linked_regions = [region]
+
+    assert region_linked.name in region.linked_region_names
+    assert region.name in region_linked.linked_region_names
 
 
 def test_set_singular_region():
@@ -476,10 +650,43 @@ def test_region_set_parent(mc):
 
 
 def test_region_children(mc):
+    if not mc.connection.check_if_feature_exists("variable_DuctGeometryMethod"):
+        pytest.skip("Variable DuctGeometryMethod does not exist, skipping test_region_children")
+
     rotor = mc.get_region("rotor")
     children = rotor.children
 
-    assert len(children) == 16
+    duct_geometry_method = mc.get_variable("DuctGeometryMethod")
+    if duct_geometry_method == 0:
+        # original duct geometry method
+        assert len(children) == 16
+    elif duct_geometry_method == 1:
+        # improved duct geometry method
+        assert len(children) == 15
+    else:
+        # invalid duct geometry method
+        assert False
+
+
+def test_region_linked_regions(mc):
+    if not mc.connection.check_if_feature_exists("variable_DuctGeometryMethod"):
+        pytest.skip(
+            "Variable DuctGeometryMethod does not exist, skipping test_region_linked_regions"
+        )
+
+    # set duct geometry method back to original to test linked regions
+    mc.set_variable("DuctGeometryMethod", 0)
+    # force geometry to be recreated after updating duct geometry method
+    mc.reset_adaptive_geometry()
+    try:
+        duct = mc.get_region("RotorDuctFluidRegion_1", get_linked=True)
+        assert len(duct.linked_regions) == 1
+
+    finally:
+        # reset to default
+        mc.set_variable("DuctGeometryMethod", 1)
+        # force geometry to be recreated after updating duct geometry method
+        mc.reset_adaptive_geometry()
 
 
 def test_reverse_entity():
@@ -646,6 +853,20 @@ def test_line_get_coordinate_from_distance():
         coord = line.get_coordinate_from_distance(line.start)
     assert "provide either a distance, fraction or percentage" in str(e_info)
 
+    # Test if reference coordinate isn't start or end (ref coordinate near start)
+    assert line.get_coordinate_from_distance(geometry.Coordinate(0.5, 0), 1) == geometry.Coordinate(
+        1.5, 0
+    )
+
+    # Test if reference coordinate isn't start or end (ref coordinate near end)
+    assert line.get_coordinate_from_distance(geometry.Coordinate(1.5, 0), 1) == geometry.Coordinate(
+        0.5, 0
+    )
+
+    # Test that reference coordinate not on the line raises an exception
+    with pytest.raises(ValueError):
+        line.get_coordinate_from_distance(geometry.Coordinate(0.5, 0.5), 1)
+
 
 def test_line_length():
     line = geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(1, 1))
@@ -657,6 +878,16 @@ def test_line_get_coordinate_distance():
     line = geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(0, 2))
     point = Coordinate(1, 1)
     assert line.get_coordinate_distance(point) == 1
+
+
+def test_coordinate_distance():
+    coordinate_1 = geometry.Coordinate(0, 1)
+    coordinate_2 = geometry.Coordinate(0, 2)
+    assert coordinate_1.distance(coordinate_2) == 1
+
+    # Make sure type error is raised if we try to find distance to something that isn't a coordinate
+    with pytest.raises(TypeError):
+        coordinate_1.distance(1)
 
 
 def test_arc_get_coordinate_from_fractional_distance():
@@ -786,6 +1017,32 @@ def test_arc_length():
     line_1 = Line(Coordinate(62, 20), Coordinate(56, 33))
     arc_2 = Arc(Coordinate(62, 20), Coordinate(56, 33), radius=radius)
     assert arc_2.length > line_1.length
+
+
+def test_entities_polygon():
+    expected_square = create_square()
+
+    # test functionality without reordering
+    reg1 = Region(region_type=RegionType.stator)
+    reg1.entities = EntityList.polygon([(0, 0), (2, 0), (2, 2), (0, 2)])
+    assert expected_square == reg1
+
+    reg2 = Region(region_type=RegionType.stator)
+    reg2.entities = EntityList.polygon(
+        [Coordinate(0, 0), Coordinate(2, 0), Coordinate(2, 2), Coordinate(0, 2)]
+    )
+    assert expected_square == reg2
+
+    # Test warnings given when order is incorrect
+    with pytest.warns(UserWarning) as record:
+        reg3 = Region(region_type=RegionType.stator)
+        reg3.entities = EntityList.polygon([(0, 2), (2, 2), (2, 0), (0, 0)])
+    assert "Entered point order may result in invalid geometry." == record[0].message.args[0]
+
+    # test reordering
+    reg4 = Region(region_type=RegionType.stator)
+    reg4.entities = EntityList.polygon([(0, 0), (2, 2), (0, 2), (2, 0)], sort=True)
+    assert expected_square == reg4
 
 
 def test_convert_entities_to_json():
@@ -1134,16 +1391,15 @@ def test_check_collisions_3(mc):
     assert collisions[0] == triangle
 
 
-def test_delete_region(mc):
-    stator = mc.get_region("Stator")
+def test_delete_region(mc_reset_to_default_on_teardown):
+    stator = mc_reset_to_default_on_teardown.get_region("Stator")
 
-    mc.delete_region(stator)
+    mc_reset_to_default_on_teardown.delete_region(stator)
 
     with pytest.raises(Exception) as e_info:
-        mc.get_region("Stator")
+        mc_reset_to_default_on_teardown.get_region("Stator")
 
     assert "Failed to find region with name" in str(e_info.value)
-    reset_to_default_file(mc)
 
 
 def test_coordinate_operators():
@@ -1302,7 +1558,7 @@ def test_is_matplotlib_installed(monkeypatch):
     import ansys.motorcad.core.geometry_drawing as geom_import
 
     with pytest.raises(ImportError):
-        geom_import.draw_regions(region)
+        geom_import.draw_objects(region)
 
 
 def test_strings(capsys):
@@ -1397,15 +1653,15 @@ def test_round_corner():
             assert not entity.coordinate_on_entity(corners[i])
 
     # check exception is raised when a point that is not a corner is specified
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         triangle_1.round_corner(corners[0], radius)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         triangle_1.round_corner(triangle_1.entities[0].midpoint, radius)
 
     # check exception is raised when the corner radius is too large
     # this is the case when the distance by which an original entity is to be shortened is larger
     # than the entity's original length
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         triangle_2.round_corner(triangle_2.entities[0].end, 100 * radius)
 
     # check the case when corner internal angle is negative
@@ -1453,6 +1709,28 @@ def test_round_corner():
     # print(region_rounded.entities[3].midpoint.y)
     assert region_rounded.entities[3].midpoint.y < centre.y
 
+    # test the case when the arc cannot be created:
+    # Define corner
+    corner = Coordinate(2, 0)
+
+    # Define entities
+    line = Line(Coordinate(0, 3), corner)
+    arc = Arc(corner, Coordinate(1.5, 4.5), radius=100)
+
+    # Create region and add entities
+    region = Region(region_type=RegionType.rotor_air)
+    region.add_entity(line)
+    region.add_entity(arc)
+    region_orig = deepcopy(region)
+
+    # Check that ValueError is raised for case when the Arc cannot be drawn between
+    # the lines.
+    with pytest.raises(ValueError) as e_info:
+        region.round_corner(corner, 0.8, maximise=False)
+        assert "Corner radius is too large for these entities" in str(e_info)
+    # check that the region entities are unchanged by the failed corner rounding.
+    assert region.entities == region_orig.entities
+
 
 def test_round_corners():
     # test for rounding corners of a triangle (3 lines)
@@ -1483,17 +1761,35 @@ def test_round_corners():
         for i in range(3):
             assert not entity.coordinate_on_entity(corners[i])
 
-    # check exception is raised when a point that is not a corner is specified
-    with pytest.raises(Exception):
-        triangle_1.round_corner(corners[0], radius)
-    with pytest.raises(Exception):
-        triangle_1.round_corner(triangle_1.entities[0].midpoint, radius)
+    # check value error is raised when a point that is not a corner is specified
+    with pytest.raises(ValueError):
+        triangle_1.round_corners(corners, corner_radius)
+    with pytest.raises(ValueError):
+        triangle_1.round_corners(
+            [
+                triangle_1.entities[0].midpoint,
+                triangle_1.entities[1].midpoint,
+                triangle_1.entities[2].midpoint,
+            ],
+            corner_radius,
+        )
 
     # check exception is raised when the corner radius is too large
     # this is the case when the distance by which an original entity is to be shortened is larger
     # than the entity's original length
-    with pytest.raises(Exception):
-        triangle_2.round_corner(triangle_2.entities[0].end, 100 * radius)
+    # * Check this using the maximise = False option
+    large_radius = 1.7
+    with pytest.raises(ValueError):
+        triangle_2.round_corners(triangle_2.points, large_radius, maximise=False)
+    # * Check again with a suitably large radius that will not converge
+    with pytest.raises(ValueError):
+        triangle_2.round_corners(triangle_2.points, 100 * corner_radius)
+
+    # Check that maximise option works
+    # When a radius that is too large is given, iterate up to 100 times to find smaller radius
+    # Check that the new arc radius after rounding is less than the specified radius
+    triangle_2.round_corners(triangle_2.points, large_radius)  # by default, maximise = True
+    assert triangle_2.entities[1].radius < large_radius
 
 
 def test_round_corner_2():
@@ -1534,17 +1830,28 @@ def test_round_corner_2():
         for i in range(3):
             assert not entity.coordinate_on_entity(corners[i])
 
-    # check exception is raised when a point that is not a corner is specified
-    with pytest.raises(Exception):
+    # check ValueError is raised when a point that is not a corner is specified
+    with pytest.raises(ValueError):
         notch_1.round_corner(corners[0], corner_radius)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         notch_1.round_corner(notch_1.entities[0].midpoint, corner_radius)
 
     # check exception is raised when the corner radius is too large
     # this is the case when the distance by which an original entity is to be shortened is larger
     # than the entity's original length
-    with pytest.raises(Exception):
+    # * Check this using the maximise = False option
+    large_radius = 11
+    with pytest.raises(ValueError):
+        notch_2.round_corner(notch_2.entities[0].end, large_radius, maximise=False)
+    # * Check again with a suitably large radius that will not converge
+    with pytest.raises(ValueError):
         notch_2.round_corner(notch_2.entities[0].end, 100 * corner_radius)
+
+    # Check that maximise option works
+    # When a radius that is too large is given, iterate up to 100 times to find smaller radius
+    # Check that the new arc radius after rounding is less than the specified radius
+    notch_2.round_corner(notch_2.entities[0].end, large_radius)  # by default, maximise = True
+    assert notch_2.entities[1].radius < large_radius
 
 
 def test_round_corners_2():
@@ -1584,17 +1891,40 @@ def test_round_corners_2():
         for i in range(3):
             assert not entity.coordinate_on_entity(corners[i])
 
-    # check exception is raised when a point that is not a corner is specified
-    with pytest.raises(Exception):
-        notch_1.round_corner(corners[0], corner_radius)
-    with pytest.raises(Exception):
-        notch_1.round_corner(notch_1.entities[0].midpoint, corner_radius)
+    # check ValueError is raised when a point that is not a corner is specified
+    with pytest.raises(ValueError):
+        notch_1.round_corners(corners, corner_radius)
+    with pytest.raises(ValueError):
+        notch_1.round_corners(
+            [
+                notch_1.entities[0].midpoint,
+                notch_1.entities[1].midpoint,
+                notch_1.entities[2].midpoint,
+            ],
+            corner_radius,
+        )
 
-    # check exception is raised when the corner radius is too large
+    # check ValueError is raised when the corner radius is too large
     # this is the case when the distance by which an original entity is to be shortened is larger
     # than the entity's original length
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         notch_2.round_corner(notch_2.entities[0].end, 100 * corner_radius)
+    # check ValueError is raised when the corner radius is too large
+    # this is the case when the distance by which an original entity is to be shortened is larger
+    # than the entity's original length
+    # * Check this using the maximise = False option
+    large_radius = 6
+    with pytest.raises(ValueError):
+        notch_2.round_corners(notch_2.points, large_radius, maximise=False)
+    # * Check again with a suitably large radius that will not converge
+    with pytest.raises(ValueError):
+        notch_2.round_corners(notch_2.points, 100 * corner_radius)
+
+    # Check that maximise option works
+    # When a radius that is too large is given, iterate up to 100 times to find smaller radius
+    # Check that the new arc radius after rounding is less than the specified radius
+    notch_2.round_corners(notch_2.points, large_radius)  # by default, maximise = True
+    assert notch_2.entities[1].radius < large_radius
 
 
 def test_round_corner_3():
@@ -1642,16 +1972,27 @@ def test_round_corner_3():
         for i in range(2):
             assert not entity.coordinate_on_entity(corners[i])
 
-    # check exception is raised when a point that is not a corner is specified
-    with pytest.raises(Exception):
+    # check ValueError is raised when a point that is not a corner is specified
+    with pytest.raises(ValueError):
         shape_1.round_corner(corners[0], corner_radius)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         shape_1.round_corner(shape_1.entities[0].midpoint, corner_radius)
+
+    # check ValueError is raised when the corner radius is too large
+    # this is the case when the distance by which an original entity is to be shortened is larger
+    # than the entity's original length
+    with pytest.raises(ValueError):
+        shape_2.round_corner(shape_2.entities[0].end, 100 * corner_radius)
 
     # check exception is raised when the corner radius is too large
     # this is the case when the distance by which an original entity is to be shortened is larger
     # than the entity's original length
-    with pytest.raises(Exception):
+    # * Check this using the maximise = False option
+    large_radius = 2
+    with pytest.raises(ValueError):
+        shape_2.round_corner(shape_2.entities[0].end, large_radius, maximise=False)
+    # * Check again with a suitably large radius that will not converge
+    with pytest.raises(ValueError):
         shape_2.round_corner(shape_2.entities[0].end, 100 * corner_radius)
 
     # check that the corners are rounded correctly when the original entity start coordinates are
@@ -1709,17 +2050,22 @@ def test_round_corners_3():
         for i in range(2):
             assert not entity.coordinate_on_entity(corners[i])
 
-    # check exception is raised when a point that is not a corner is specified
-    with pytest.raises(Exception):
+    # check ValueError is raised when a point that is not a corner is specified
+    with pytest.raises(ValueError):
         shape_1.round_corner(corners[0], corner_radius)
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         shape_1.round_corner(shape_1.entities[0].midpoint, corner_radius)
 
-    # check exception is raised when the corner radius is too large
+    # check ValueError is raised when the corner radius is too large
     # this is the case when the distance by which an original entity is to be shortened is larger
     # than the entity's original length
-    with pytest.raises(Exception):
-        shape_2.round_corner(shape_2.entities[0].end, 100 * corner_radius)
+    # * Check this using the maximise = False option
+    large_radius = 2
+    with pytest.raises(ValueError):
+        shape_2.round_corners(shape_2.points, large_radius, maximise=False)
+    # * Check again with a suitably large radius that will not converge
+    with pytest.raises(ValueError):
+        shape_2.round_corners(shape_2.points, 100 * corner_radius)
 
 
 def test_do_not_round_corner():
@@ -1729,6 +2075,16 @@ def test_do_not_round_corner():
     triangle_2 = eq_triangle_h(5, 15, 45)
     for index in reversed(range(3)):
         triangle_1.round_corner(triangle_1.entities[index].end, radius)
+    # draw_objects([triangle_1, triangle_2])
+
+    assert triangle_1.is_closed()
+    for i in range(3):
+        # check that the entities making up the triangle are unchanged
+        assert triangle_1.entities[i] == triangle_2.entities[i]
+
+    # Repeat the test using the maximise = False option
+    for index in reversed(range(3)):
+        triangle_1.round_corner(triangle_1.entities[index].end, radius, maximise=False)
     # draw_objects([triangle_1, triangle_2])
 
     assert triangle_1.is_closed()
@@ -1749,7 +2105,7 @@ def test_do_not_round_corner():
     # draw_objects([triangle_3, triangle_3.points[3]])
     radius_2 = 0.5
 
-    triangle_3.round_corner(triangle_3.points[3], radius_2)
+    triangle_3.round_corner(triangle_3.points[3], radius_2, maximise=False)
 
     # check that the entities making up the triangle are unchanged
     assert triangle_3.is_closed()
@@ -1759,6 +2115,368 @@ def test_do_not_round_corner():
     assert triangle_3.entities[2].end == triangle_2.entities[2].midpoint
     assert triangle_3.entities[3].start == triangle_2.entities[2].midpoint
     assert triangle_3.entities[3].end == triangle_2.entities[2].end
+
+
+def test_do_not_round_corners():
+    # test for when round_corners method is given a radius of zero
+    radius = 0
+    triangle_1 = eq_triangle_h(5, 15, 45)
+    triangle_2 = eq_triangle_h(5, 15, 45)
+    triangle_1.round_corners(triangle_1.points, radius)
+    # draw_objects([triangle_1, triangle_2])
+
+    assert triangle_1.is_closed()
+    for i in range(3):
+        # check that the entities making up the triangle are unchanged
+        assert triangle_1.entities[i] == triangle_2.entities[i]
+
+    # Repeat the test using the maximise = False option
+    triangle_1.round_corners(triangle_1.points, radius, maximise=False)
+    # draw_objects([triangle_1, triangle_2])
+
+    assert triangle_1.is_closed()
+    for i in range(3):
+        # check that the entities making up the triangle are unchanged
+        assert triangle_1.entities[i] == triangle_2.entities[i]
+
+
+def test_round_corners_4_extra_points():
+    # draw a triangle where the 3rd side is made up of 2 parallel lines. The region will have a
+    # point here, but it is not a corner because the two lines are parallel and have an angle of
+    # zero between them.
+    triangle_1 = eq_triangle_h(5, 15, 45)
+    triangle_2 = deepcopy(triangle_1)
+    new_line_1 = Line(triangle_2.entities[2].start, triangle_2.entities[2].midpoint)
+    new_line_2 = Line(triangle_2.entities[2].midpoint, triangle_2.entities[2].end)
+
+    triangle_2.remove_entity(triangle_2.entities[2])
+    triangle_2.add_entity(new_line_1)
+    triangle_2.add_entity(new_line_2)
+    # draw_objects([triangle_3, triangle_3.points[3]])
+    radius_2 = 0.5
+
+    # check that rounding the triangle's points leaves the point between the two parallel lines
+    # unchanged
+    triangle_2.round_corners(triangle_2.points, radius_2, maximise=False)
+
+    # check that the triangle has been correctly rounded
+    assert triangle_2.is_closed()
+    # Check that triangle 3 has 4 more entities than triangle 2 (1 extra line + the 3 new arcs)
+    assert len(triangle_2.entities) == len(triangle_1.entities) + 4
+
+    # check that the triangle entities are the expected types
+    assert isinstance(triangle_2.entities[0], Line)
+    assert isinstance(triangle_2.entities[1], Arc)
+    assert isinstance(triangle_2.entities[2], Line)
+    assert isinstance(triangle_2.entities[3], Arc)
+    assert isinstance(triangle_2.entities[4], Line)
+    assert isinstance(triangle_2.entities[5], Line)
+    assert isinstance(triangle_2.entities[6], Arc)
+
+    # check that the point between the two parallel lines is unchanged.
+    assert triangle_2.entities[4].end == triangle_1.entities[2].midpoint
+    assert triangle_2.entities[5].start == triangle_1.entities[2].midpoint
+
+
+def test_extend_entity_region_method():
+    # Draw a square and extend its vertical lines to form a rectangle
+    square_1 = square(4, 0, 0)
+
+    # extend the lines using the fraction option
+    rectangle_1 = deepcopy(square_1)
+    rectangle_1.extend_entity(0, fraction=1, extend_from_end=False)
+    rectangle_1.extend_entity(2, fraction=1)
+
+    # check that the vertical lines have been doubled in length and the horizontal lines remain the
+    # same lengths
+    assert rectangle_1.is_closed()
+    assert rectangle_1.entities[0].length == square_1.entities[0].length * 2
+    assert rectangle_1.entities[2].length == square_1.entities[2].length * 2
+    assert rectangle_1.entities[1].length == square_1.entities[1].length
+    assert rectangle_1.entities[3].length == square_1.entities[3].length
+
+    # Extend all 4 lines using the absolute distance option. Extend both ends of each line to form
+    # a square with width larger than square_1 by the extension value and centred on the same point.
+    square_2 = deepcopy(square_1)
+    extension = 2.2
+    square_2.extend_entity(0, distance=extension / 2, extend_from_end=False)
+    square_2.extend_entity(2, distance=extension / 2)
+    square_2.extend_entity(0, distance=extension / 2)
+    square_2.extend_entity(2, distance=extension / 2, extend_from_end=False)
+    square_2.extend_entity(1, distance=extension / 2, extend_from_end=False)
+    square_2.extend_entity(3, distance=extension / 2)
+    square_2.extend_entity(1, distance=extension / 2)
+    square_2.extend_entity(3, distance=extension / 2, extend_from_end=False)
+
+    # check that all lines have been increased in length by the extension value
+    assert square_2.is_closed()
+    assert isclose(
+        square_2.entities[0].length, square_1.entities[0].length + extension, abs_tol=GEOM_TOLERANCE
+    )
+    assert isclose(
+        square_2.entities[2].length, square_1.entities[2].length + extension, abs_tol=GEOM_TOLERANCE
+    )
+    assert isclose(
+        square_2.entities[1].length, square_1.entities[1].length + extension, abs_tol=GEOM_TOLERANCE
+    )
+    assert isclose(
+        square_2.entities[3].length, square_1.entities[3].length + extension, abs_tol=GEOM_TOLERANCE
+    )
+
+    # check the factor definition with a <1 factor that shortens two lines to form a parallelogram:
+    parallelogram_1 = deepcopy(square_1)
+    extension_factor = 0.8
+
+    parallelogram_1.extend_entity(1, factor=extension_factor)
+    parallelogram_1.extend_entity(3, factor=extension_factor)
+    # check that the parallelogram is closed
+    assert parallelogram_1.is_closed()
+    # check that the unchanged points are unchanged
+    assert parallelogram_1.entities[0].end == square_1.entities[0].end
+    assert parallelogram_1.entities[2].end == square_1.entities[2].end
+    # check that the horizontal lines are still horizontal
+    assert isclose(
+        parallelogram_1.entities[1].angle, square_1.entities[1].angle, abs_tol=GEOM_TOLERANCE
+    )
+    assert isclose(
+        parallelogram_1.entities[3].angle, square_1.entities[3].angle, abs_tol=GEOM_TOLERANCE
+    )
+    # check that the horizontal lines have been shortened by the correct amount
+    assert isclose(
+        parallelogram_1.entities[1].length,
+        square_1.entities[1].length * extension_factor,
+        abs_tol=GEOM_TOLERANCE,
+    )
+    assert isclose(
+        parallelogram_1.entities[1].length,
+        parallelogram_1.entities[3].length,
+        abs_tol=GEOM_TOLERANCE,
+    )
+    # check that the diagonal (previously vertical) lines are still equal lengths
+    assert isclose(
+        parallelogram_1.entities[0].length,
+        parallelogram_1.entities[2].length,
+        abs_tol=GEOM_TOLERANCE,
+    )
+    # check that the diagonal lines are still parallel
+    assert isclose(
+        parallelogram_1.entities[0].angle,
+        parallelogram_1.entities[2].angle - 180,
+        abs_tol=GEOM_TOLERANCE,
+    )
+
+    # check that negative factor gives same result
+    parallelogram_2 = deepcopy(square_1)
+    extension_factor = -0.8
+
+    parallelogram_2.extend_entity(1, factor=extension_factor)
+    parallelogram_2.extend_entity(3, factor=extension_factor)
+
+    # check that the parallelogram is closed and that the lines are the same as for the positive
+    # factor
+    assert parallelogram_2.is_closed()
+    for i in range(len(parallelogram_2.entities)):
+        assert parallelogram_2.entities[i] == parallelogram_1.entities[i]
+
+    # check that the correct warnings appear when multiple arguments are provided
+    parallelogram_3 = deepcopy(square_1)
+    extension_distance = 2
+    extension_fractional_distance = 0.6
+    extension_factor = 1.7
+
+    # test that ValueError is raised when no optional argument is given
+    with pytest.raises(ValueError) as e_info:
+        parallelogram_3.extend_entity(0)
+    assert "provide either a distance, fraction or factor" in str(e_info.value)
+
+    # test that warnings are raised when multiple arguments are given
+    # distance and fraction
+    with pytest.warns(UserWarning) as record:
+        parallelogram_3.extend_entity(
+            0, distance=extension_distance, fraction=extension_fractional_distance
+        )
+    assert "More than one optional argument provided" in record[0].message.args[0]
+    # check that distance is used
+    assert isclose(
+        parallelogram_3.entities[0].length,
+        square_1.entities[0].length + extension_distance,
+        abs_tol=GEOM_TOLERANCE,
+    )
+
+    # distance and factor
+    with pytest.warns(UserWarning) as record:
+        parallelogram_3.extend_entity(2, distance=extension_distance, factor=extension_factor)
+    assert "More than one optional argument provided" in record[0].message.args[0]
+    # check that distance is used
+    assert isclose(
+        parallelogram_3.entities[2].length,
+        square_1.entities[2].length + extension_distance,
+        abs_tol=GEOM_TOLERANCE,
+    )
+
+    # fraction and factor
+    with pytest.warns(UserWarning) as record:
+        parallelogram_3.extend_entity(
+            0, fraction=extension_fractional_distance, factor=extension_factor
+        )
+    assert "More than one optional argument provided" in record[0].message.args[0]
+    # check that fraction is used
+    assert isclose(
+        parallelogram_3.entities[0].length,
+        (square_1.entities[0].length + extension_distance) * (1 + extension_fractional_distance),
+        abs_tol=GEOM_TOLERANCE,
+    )
+
+    # test invalid arguments
+    # Check ValueError is raised when asked to shorten an entity by more than its original length
+    # distance definition
+    square_3 = deepcopy(square_1)  # square of width = 4 mm
+    extension = -5
+    with pytest.raises(ValueError) as e_info:
+        square_3.extend_entity(0, distance=extension)
+    assert "Invalid distance provided" in str(e_info.value)
+    # fraction definition
+    extension_fractional_distance = -1.5
+    with pytest.raises(ValueError) as e_info:
+        square_3.extend_entity(0, fraction=extension_fractional_distance)
+    assert "Invalid fraction provided" in str(e_info.value)
+    # check TypeError raised when invalid argument is provided for extend_from_end
+    with pytest.raises(TypeError) as e_info:
+        square_3.extend_entity(0, distance=1, extend_from_end="no")
+    assert "'extend_from_end' must be a boolean" in str(e_info.value)
+
+
+def test_extend_entity_method():
+    # test extending a line using the distance definition
+    line_1 = Line(Coordinate(0, 0), Coordinate(5, 0))
+    line_2 = deepcopy(line_1)
+
+    extension = 2
+    line_2.extend(distance=extension)
+
+    # check that the line has been extended by the correct amount and the end has been moved to the
+    # expected coordinate
+    assert isclose(line_2.length, line_1.length + extension, abs_tol=GEOM_TOLERANCE)
+    assert line_2.end == Coordinate(line_1.end.x + extension, line_1.end.y)
+    # check that the start of the line is unchanged
+    assert line_2.start == line_1.start
+
+    # test extending a line using the fraction definition
+    line_3 = deepcopy(line_1)
+    extension_fractional_distance = 0.5
+    line_3.extend(fraction=extension_fractional_distance, extend_from_end=False)
+
+    # check that the line has been extended by the correct amount and that the start point has been
+    # moved as expected
+    assert isclose(
+        line_3.length, line_1.length * (1 + extension_fractional_distance), abs_tol=GEOM_TOLERANCE
+    )
+    assert line_3.start == Coordinate(
+        line_1.start.x - line_1.length * extension_fractional_distance, line_1.start.y
+    )
+    # check that the end point is unchanged
+    assert line_3.end == line_1.end
+
+    # test extending an arc with the distance definition
+    arc_1 = Arc(Coordinate(-4, 0), Coordinate(4, 0), radius=-8)
+    arc_2 = deepcopy(arc_1)
+    extension = 0.75
+
+    arc_2.extend(distance=extension)
+    # check that the arc has been extended by the correct amount
+    assert isclose(arc_2.length, arc_1.length + extension, abs_tol=GEOM_TOLERANCE)
+    # check that the start point is unchanged
+    assert arc_2.start == arc_1.start
+    # check that the extended arc still has the same radius and centre
+    assert isclose(arc_2.radius, arc_1.radius, abs_tol=GEOM_TOLERANCE)
+    assert arc_2.centre == arc_1.centre
+
+    # test extending an arc with the fraction definition
+    arc_3 = deepcopy(arc_1)
+    extension_fractional_distance = 2
+    arc_3.extend(fraction=extension_fractional_distance, extend_from_end=False)
+
+    # check that the arc has been extended by the correct amount
+    assert isclose(
+        arc_3.length, arc_1.length * (1 + extension_fractional_distance), abs_tol=GEOM_TOLERANCE
+    )
+    # check that the end point is unchanged
+    assert arc_3.end == arc_1.end
+    # check that the extended arc still has the same radius and centre
+    assert isclose(arc_3.radius, arc_1.radius, abs_tol=GEOM_TOLERANCE)
+    assert arc_3.centre == arc_1.centre
+
+    # test extending an arc with the factor definition
+    arc_4 = deepcopy(arc_1)
+    extension_factor = 1.5
+    arc_4.extend(factor=extension_factor)
+
+    # check that the arc has been extended by the correct amount
+    assert isclose(arc_4.length, arc_1.length * extension_factor, abs_tol=GEOM_TOLERANCE)
+    # check that the start point is unchanged
+    assert arc_4.start == arc_1.start
+    # check that the extended arc still has the same radius and centre
+    assert isclose(arc_4.radius, arc_1.radius, abs_tol=GEOM_TOLERANCE)
+    assert arc_4.centre == arc_1.centre
+
+    # test that extending an arc with a negative factor gives the same result
+    arc_5 = deepcopy(arc_1)
+    extension_factor = -1.5
+    arc_5.extend(factor=extension_factor)
+    assert arc_5 == arc_4
+
+    # test that ValueError is raised when no optional argument is given
+    line_4 = deepcopy(line_1)
+    with pytest.raises(ValueError) as e_info:
+        line_4.extend()
+    assert "provide either a distance, fraction or factor" in str(e_info.value)
+
+    # check that the correct warnings appear when multiple arguments are provided
+    extension_distance = 2
+    extension_fractional_distance = 0.6
+    extension_factor = 1.7
+    # test that warnings are raised when multiple arguments are given
+    # distance and fraction
+    with pytest.warns(UserWarning) as record:
+        line_4.extend(distance=extension_distance, fraction=extension_fractional_distance)
+    assert "More than one optional argument provided" in record[0].message.args[0]
+    # check that distance is used
+    assert isclose(line_4.length, line_1.length + extension_distance, abs_tol=GEOM_TOLERANCE)
+
+    # distance and factor
+    with pytest.warns(UserWarning) as record:
+        line_4.extend(distance=extension_distance, factor=extension_factor)
+    assert "More than one optional argument provided" in record[0].message.args[0]
+    # check that distance is used
+    assert isclose(line_4.length, line_1.length + 2 * extension_distance, abs_tol=GEOM_TOLERANCE)
+
+    line_5 = deepcopy(line_1)
+    # fraction and factor
+    with pytest.warns(UserWarning) as record:
+        line_5.extend(fraction=extension_fractional_distance, factor=extension_factor)
+    assert "More than one optional argument provided" in record[0].message.args[0]
+    # check that distance is used
+    assert isclose(
+        line_5.length, line_1.length * (1 + extension_fractional_distance), abs_tol=GEOM_TOLERANCE
+    )
+
+    # test invalid arguments
+    # Check ValueError is raised when asked to shorten an entity by more than its original length
+    # distance definition
+    arc_5 = deepcopy(arc_1)  # arc length 8.4 mm
+    extension = -9
+    with pytest.raises(ValueError) as e_info:
+        arc_5.extend(distance=extension)
+    assert "Invalid distance provided" in str(e_info.value)
+    # fraction definition
+    extension_fractional_distance = -1.5
+    with pytest.raises(ValueError) as e_info:
+        arc_5.extend(fraction=extension_fractional_distance)
+    assert "Invalid fraction provided" in str(e_info.value)
+    # check TypeError raised when invalid argument is provided for extend_from_end
+    with pytest.raises(TypeError) as e_info:
+        arc_5.extend(distance=1, extend_from_end=None)
+    assert "'extend_from_end' must be a boolean" in str(e_info.value)
 
 
 def test_limit_arc_chord():
@@ -1857,9 +2575,14 @@ def test_subtract_region_1(mc):
     #      |---|
     #
     square = create_square()
+    square.name = "test_region"
+
     rectangle = geometry.Region(RegionType.stator_air)
     expected_region_1 = geometry.Region(RegionType.stator_air)
+    expected_region_1.name = "test_region"
+
     expected_region_2 = geometry.Region(RegionType.stator_air)
+    expected_region_2.name = "test_region_1"
 
     points_rectangle = [
         geometry.Coordinate(0.5, -1),
@@ -1982,7 +2705,7 @@ def test_subtract_region_4(mc):
         geometry.Coordinate(0.5, 0.5),
         geometry.Coordinate(0.5, 1.5),
         geometry.Coordinate(1.5, 1.5),
-        geometry.Coordinate(0.5, 1.5),
+        geometry.Coordinate(1.5, 0.5),
     ]
     # create and add line entities to region from their respective points
     inner_square.entities += create_lines_from_points(points)
@@ -1994,6 +2717,77 @@ def test_subtract_region_4(mc):
 
     assert len(subtracted_regions[0].child_names) == 1
     assert subtracted_regions[0].child_names[0] == inner_square.name
+
+
+def test_subtract_region_5(mc):
+    region_target = Region(RegionType.stator_air, mc)
+    region_target.name = "test_region"
+    region_target.entities += create_lines_from_points(
+        [Coordinate(0, 0), Coordinate(10, 0), Coordinate(10, 10), Coordinate(0, 10)]
+    )
+
+    region1 = Region(RegionType.stator_air, mc)
+    region1.entities += create_lines_from_points(
+        [Coordinate(4.5, -1), Coordinate(5.5, -1), Coordinate(5.5, 11), Coordinate(4.5, 11)]
+    )
+
+    region2 = Region(RegionType.stator_air, mc)
+    region2.entities += create_lines_from_points(
+        [Coordinate(-2, 5), Coordinate(2, 5), Coordinate(2, 12), Coordinate(-2, 12)]
+    )
+
+    region3 = Region(RegionType.stator_air, mc)
+    region3.entities += create_lines_from_points(
+        [Coordinate(-5, -5), Coordinate(-5, -3), Coordinate(-3, -3), Coordinate(-3, -5)]
+    )
+
+    region4 = Region(RegionType.stator_air, mc)
+    region4.entities += create_lines_from_points(
+        [Coordinate(8, -2), Coordinate(8, 5), Coordinate(12, 5), Coordinate(12, -2)]
+    )
+
+    expected_region1 = Region(RegionType.stator_air, mc)
+    expected_region1.name = "test_region"
+    expected_region1.entities += create_lines_from_points(
+        [
+            Coordinate(0, 0),
+            Coordinate(4.5, 0),
+            Coordinate(4.5, 10),
+            Coordinate(2, 10),
+            Coordinate(2, 5),
+            Coordinate(0, 5),
+        ]
+    )
+
+    expected_region2 = Region(RegionType.stator_air, mc)
+    expected_region2.name = "test_region_1"
+    expected_region2.entities += create_lines_from_points(
+        [
+            Coordinate(5.5, 0),
+            Coordinate(8, 0),
+            Coordinate(8, 5),
+            Coordinate(10, 5),
+            Coordinate(10, 10),
+            Coordinate(5.5, 10),
+        ]
+    )
+
+    out = region_target.subtract([region1, region2, region3, region4])
+
+    assert len(out) == 1
+    assert expected_region1 == region_target
+    assert expected_region2 == out[0]
+
+
+def test_subtract_region_list_empty(mc):
+    region_target = create_square()
+    region_target.motorcad_instance = mc
+    expected_region = deepcopy(region_target)
+
+    out = region_target.subtract([])
+
+    assert out == []
+    assert region_target == expected_region
 
 
 def test_region_mirror():
@@ -2503,6 +3297,33 @@ def test_reset_geometry(mc):
     set_default_instance(save_default_instance)
 
 
+def test_region_offset(mc):
+    if not mc.connection.check_if_feature_exists("offset_region"):
+        pytest.skip("offset API not available in this version of Motor-CAD")
+
+    original_region = geometry.Region(RegionType.stator_air)
+    original_region.motorcad_instance = mc
+
+    original_points = [
+        geometry.Coordinate(-1, -1),
+        geometry.Coordinate(-1, 1),
+        geometry.Coordinate(1, 1),
+        geometry.Coordinate(1, -1),
+    ]
+    # create and add line entities to region from their respective points
+    original_region.entities += create_lines_from_points(original_points)
+
+    # Increase size. Original square is 2x2, new square should be 3x3
+    region_a = deepcopy(original_region)
+    region_a.offset(0.5)
+    assert isclose(region_a.area, 9, abs_tol=0.01)
+
+    # Decrease size. Original square is 2x2, new square should be 1x1
+    region_b = deepcopy(original_region)
+    region_b.offset(-0.5)
+    assert isclose(region_b.area, 1, abs_tol=0.01)
+
+
 def test_translation_coord():
     c1 = Coordinate(0, 0)
     c2 = Coordinate(2, 2)
@@ -2629,7 +3450,6 @@ def test_get_set_region_magnet(mc):
 
 def test_get_set_region_compatibility(mc, monkeypatch):
     monkeypatch.setattr(mc.connection, "program_version", "2024.1")
-    monkeypatch.setattr(rpc_client_core, "DONT_CHECK_MOTORCAD_VERSION", False)
     test_region = RegionMagnet()
     test_region.br_multiplier = 2
     with pytest.warns(UserWarning):
@@ -2651,50 +3471,54 @@ def test_region_material_assignment(mc):
     assert rotor == mc.get_region("Rotor")
 
 
-def test_set_lamination_type(mc):
-    rotor = mc.get_region("Rotor")
+def test_set_lamination_type(mc_reset_to_default_on_teardown):
+    rotor = mc_reset_to_default_on_teardown.get_region("Rotor")
     assert rotor.lamination_type == "Laminated"
 
     rotor._region_type = RegionType.adaptive
     # We don't get lamination type for normal regions yet
     rotor.lamination_type = "Solid"
-    mc.set_region(rotor)
+    mc_reset_to_default_on_teardown.set_region(rotor)
 
-    rotor = mc.get_region("Rotor")
+    rotor = mc_reset_to_default_on_teardown.get_region("Rotor")
     assert rotor.lamination_type == "Solid"
 
-    solid_rotor_section_file = (
-        get_dir_path() + r"\test_files\adaptive_template_testing_solid_rotor_region.mot"
+    solid_rotor_section_file = os.path.join(
+        get_dir_path(), "test_files", "adaptive_template_testing_solid_rotor_region.mot"
     )
-    lam_rotor_section_file = (
-        get_dir_path() + r"\test_files\adaptive_template_testing_lam_rotor_region.mot"
+    lam_rotor_section_file = os.path.join(
+        get_dir_path(), "test_files", "adaptive_template_testing_lam_rotor_region.mot"
     )
 
-    solid_rotor_section_result = (
-        get_dir_path() + r"\test_files\adaptive_template_testing_solid_rotor_region"
-        r"\FEResultsData\StaticLoadInductance_result_1.mes"
+    solid_rotor_section_result = os.path.join(
+        get_dir_path(),
+        "test_files",
+        "adaptive_template_testing_solid_rotor_region",
+        "FEResultsData",
+        "StaticLoadInductance_result_1.mes",
     )
-    lam_rotor_section_result = (
-        get_dir_path() + r"\test_files\adaptive_template_testing_lam_rotor_region"
-        r"\FEResultsData\StaticLoadInductance_result_1.mes"
+    lam_rotor_section_result = os.path.join(
+        get_dir_path(),
+        "test_files",
+        "adaptive_template_testing_lam_rotor_region",
+        "FEResultsData",
+        "StaticLoadInductance_result_1.mes",
     )
 
     # load file into Motor-CAD
-    mc.load_from_file(solid_rotor_section_file)
-    mc.do_magnetic_calculation()
-    mc.load_fea_result(solid_rotor_section_result, 1)
+    mc_reset_to_default_on_teardown.load_from_file(solid_rotor_section_file)
+    mc_reset_to_default_on_teardown.do_magnetic_calculation()
+    mc_reset_to_default_on_teardown.load_fea_result(solid_rotor_section_result, 1)
     # Check eddy current to make sure rotor is solid
-    res, units = mc.get_point_value("Je", -9, -20)
+    res, units = mc_reset_to_default_on_teardown.get_point_value("Je", -9, -20)
     assert res != 0
 
-    mc.load_from_file(lam_rotor_section_file)
-    mc.do_magnetic_calculation()
-    mc.load_fea_result(lam_rotor_section_result, 1)
+    mc_reset_to_default_on_teardown.load_from_file(lam_rotor_section_file)
+    mc_reset_to_default_on_teardown.do_magnetic_calculation()
+    mc_reset_to_default_on_teardown.load_fea_result(lam_rotor_section_result, 1)
     # Check eddy current to make sure rotor is laminated
-    res, units = mc.get_point_value("Je", -9, -20)
+    res, units = mc_reset_to_default_on_teardown.get_point_value("Je", -9, -20)
     assert res == 0
-
-    reset_to_default_file(mc)
 
 
 def test_region_creation_warnings(mc):
@@ -2702,3 +3526,600 @@ def test_region_creation_warnings(mc):
         _ = Region()
     with pytest.warns():
         _ = Region(mc)
+
+
+def test_set_get_magnetisation_directions(mc):
+    magnet_region = mc.get_region("L1_1Magnet2")
+
+    # test case 1
+    magnet_region.magnetisation_direction = MagnetisationDirection.radial
+    mc.set_region(magnet_region)
+    magnet_region = mc.get_region("L1_1Magnet2")
+    assert magnet_region.magnetisation_direction.value == MagnetisationDirection.radial.value
+
+    # test case 2
+    magnet_region.magnetisation_direction = MagnetisationDirection.parallel
+    mc.set_region(magnet_region)
+    magnet_region = mc.get_region("L1_1Magnet2")
+    assert magnet_region.magnetisation_direction.value == MagnetisationDirection.parallel.value
+
+    # test case 3
+    magnet_region.magnetisation_direction = MagnetisationDirection.function
+    magnet_region.magnetisation_function_amplitude = "1.125"
+    magnet_region.magnetisation_function_angle = "(1-Pole_Number / 2) * theta + 180"
+
+    mc.set_region(magnet_region)
+    magnet_region = mc.get_region("L1_1Magnet2")
+    assert magnet_region.magnetisation_direction.value == MagnetisationDirection.function.value
+    assert magnet_region.magnetisation_function_amplitude == "1.125"
+    assert magnet_region.magnetisation_function_angle == "(1-Pole_Number / 2) * theta + 180"
+
+
+def test_copying(mc):
+    stator = mc.get_region("stator")
+
+    copy_region = copy(stator)
+
+    assert copy_region == stator
+    assert copy_region._raw_region == dict()
+    deepcopy_region = deepcopy(stator)
+
+    assert deepcopy_region == stator
+    assert deepcopy_region._raw_region == dict()
+
+
+def test_get_bezier_points():
+    # Control points make a triangle with a height of 1
+    control_points = [Coordinate(0, 0), Coordinate(0.5, 1), Coordinate(1, 0)]
+    result_points = get_bezier_points(control_points, 3)
+
+    # End points should match control points
+    assert isclose(result_points[0].x, control_points[0].x)
+    assert isclose(result_points[0].y, control_points[0].y)
+
+    assert isclose(result_points[2].x, control_points[2].x)
+    assert isclose(result_points[2].y, control_points[2].y)
+
+    # Mid point should be half the height of the triangle
+    assert isclose(result_points[1].x, 0.5)
+    assert isclose(result_points[1].y, 0.5)
+
+
+def test_region_creation_type(mc):
+    new_region_1 = Region("rotor_air")
+    assert new_region_1.region_type == RegionType.rotor_air
+
+    with pytest.warns():
+        # This should give us a warning that the region type is the first argument
+        new_region_2 = Region(mc)
+
+    with pytest.raises(Exception):
+        # This should give us an exception that the region name isn't valid
+        new_region_2 = Region("not_a_motorcad_region")
+
+    with pytest.raises(Exception):
+        # Passing in something that's not a string or motorcad object should give an exception
+        new_region_3 = Region(1)
+
+
+def test_split_region_about_entity(mc):
+    #        Before
+    #      __________(50,50)
+    #     |          |
+    #     |    in    |
+    #     |          |
+    #     |__________|
+    # (0,0)
+    #
+    #         After
+    #      __________(50,50)
+    #     |    0     |
+    #   __|__________|__(y=25)
+    #     |    1     |
+    #     |__________|
+    # (0,0)
+    #
+
+    if not mc.connection.check_if_feature_exists("split_region_about_entity"):
+        pytest.skip("split_region_about_entity API not available in this version of Motor-CAD")
+
+    mc.reset_adaptive_geometry()
+
+    reg_in = Region(RegionType.stator_air)
+    reg_in_points = [Coordinate(0, 0), Coordinate(0, 50), Coordinate(50, 50), Coordinate(50, 0)]
+    reg_in.entities += create_lines_from_points(reg_in_points)
+
+    reg_expected_0 = Region(RegionType.stator_air)
+    reg_expected_0_points = [
+        Coordinate(0, 25),
+        Coordinate(50, 25),
+        Coordinate(50, 50),
+        Coordinate(0, 50),
+    ]
+    reg_expected_0.entities += create_lines_from_points(reg_expected_0_points)
+
+    reg_expected_1 = Region(RegionType.stator_air)
+    reg_expected_1_points = [
+        Coordinate(0, 0),
+        Coordinate(50, 0),
+        Coordinate(50, 25),
+        Coordinate(0, 25),
+    ]
+    reg_expected_1.entities += create_lines_from_points(reg_expected_1_points)
+    reg_expected_1.name = "_1"
+
+    entity1 = Line(Coordinate(0, 25), Coordinate(50, 25))
+
+    out: list[Region] = mc.split_region_about_entity(reg_in, entity1)
+
+    assert len(out) == 2
+
+    assert out[0] == reg_expected_0
+    assert out[1] == reg_expected_1
+
+
+def test_split_region_about_entity_1(mc):
+    #        Before
+    #      __________(50,50)
+    #     |          |
+    #     |    in    |
+    #     |          |
+    #     |__________|
+    # (0,0)
+    #
+    #         After
+    #   ________________(y=60)
+    #
+    #      __________(50,50)
+    #     |          |
+    #     |    0     |
+    #     |          |
+    #     |__________|
+    # (0,0)
+    #
+
+    if not mc.connection.check_if_feature_exists("split_region_about_entity"):
+        pytest.skip("split_region_about_entity API not available in this version of Motor-CAD")
+
+    mc.reset_adaptive_geometry()
+
+    reg_in = Region(RegionType.stator_air)
+    reg_in_points = [Coordinate(0, 0), Coordinate(0, 50), Coordinate(50, 50), Coordinate(50, 0)]
+    reg_in.entities += create_lines_from_points(reg_in_points)
+
+    reg_expected_0 = Region(RegionType.stator_air)
+    reg_expected_0_points = [
+        Coordinate(0, 0),
+        Coordinate(0, 50),
+        Coordinate(50, 50),
+        Coordinate(50, 0),
+    ]
+    reg_expected_0.entities += create_lines_from_points(reg_expected_0_points)
+
+    entity1 = Line(Coordinate(0, 60), Coordinate(50, 60))
+
+    out: list[Region] = mc.split_region_about_entity(reg_in, entity1)
+
+    assert len(out) == 1
+
+    assert out[0] == reg_expected_0
+
+
+def test_split_region_about_entity_2(mc):
+    #        Before
+    #      __________(60,60)
+    #     |    in    |
+    #     |    __    | _(y=30)
+    #     |   |  |   |
+    #     |___|  |___|
+    # (0,0)   ^  ^
+    #    (20,0)  (40,0)
+    #
+    #         After
+    #      __________(60,60)
+    #     |    0     |
+    #     |    __    | _(y=30)
+    #   __|___|__|___|__(y=15)
+    #  1->|___|  |___|<-2
+    # (0,0)   ^  ^
+    #    (20,0)  (40,0)
+
+    if not mc.connection.check_if_feature_exists("split_region_about_entity"):
+        pytest.skip("split_region_about_entity API not available in this version of Motor-CAD")
+
+    mc.reset_adaptive_geometry()
+
+    reg_in = Region(RegionType.stator_air)
+    reg_in_points = [
+        Coordinate(0, 0),
+        Coordinate(0, 60),
+        Coordinate(60, 60),
+        Coordinate(60, 0),
+        Coordinate(40, 0),
+        Coordinate(40, 30),
+        Coordinate(20, 30),
+        Coordinate(20, 0),
+    ]
+    reg_in.entities += create_lines_from_points(reg_in_points)
+
+    reg_expected_0 = Region(RegionType.stator_air)
+    reg_expected_0_points = [
+        Coordinate(0, 15),
+        Coordinate(0, 60),
+        Coordinate(60, 60),
+        Coordinate(60, 15),
+        Coordinate(40, 15),
+        Coordinate(40, 30),
+        Coordinate(20, 30),
+        Coordinate(20, 15),
+    ]
+    reg_expected_0.entities += create_lines_from_points(reg_expected_0_points)
+
+    reg_expected_1 = Region(RegionType.stator_air)
+    reg_expected_1_points = [
+        Coordinate(0, 0),
+        Coordinate(0, 15),
+        Coordinate(20, 15),
+        Coordinate(20, 0),
+    ]
+    reg_expected_1.entities += create_lines_from_points(reg_expected_1_points)
+    reg_expected_1.name = "_1"
+
+    reg_expected_2 = Region(RegionType.stator_air)
+    reg_expected_2_points = [
+        Coordinate(40, 0),
+        Coordinate(40, 15),
+        Coordinate(60, 15),
+        Coordinate(60, 0),
+    ]
+    reg_expected_2.entities += create_lines_from_points(reg_expected_2_points)
+    reg_expected_2.name = "_2"
+
+    entity1 = Line(Coordinate(0, 15), Coordinate(60, 15))
+
+    out: list[Region] = mc.split_region_about_entity(reg_in, entity1)
+
+    assert len(out) == 3
+
+    assert out[0] == reg_expected_0
+    assert out[1] == reg_expected_1
+    assert out[2] == reg_expected_2
+
+
+def test_split_region_about_entity_3(mc):
+    #        Before
+    #      __________(60,60)
+    #     |    in    |
+    #     |          |
+    #     |          |
+    #     |          |
+    # (0,0)
+    #
+
+    if not mc.connection.check_if_feature_exists("split_region_about_entity"):
+        pytest.skip("split_region_about_entity API not available in this version of Motor-CAD")
+
+    mc.reset_adaptive_geometry()
+
+    reg_in = Region(RegionType.stator_air)
+    reg_in_points = [
+        Coordinate(0, 0),
+        Coordinate(0, 60),
+        Coordinate(60, 60),
+        Coordinate(60, 0),
+    ]
+    reg_in.entities += create_lines_from_points(reg_in_points)
+    reg_in.entities.pop()
+
+    entity1 = Line(Coordinate(0, 15), Coordinate(60, 15))
+
+    with pytest.raises(MotorCADError):
+        out: list[Region] = mc.split_region_about_entity(reg_in, entity1)
+
+
+def test_edit_region(mc_reset_to_default_on_teardown):
+    """Test edit_region updates region properties, verified via get_region."""
+    mc = mc_reset_to_default_on_teardown
+    # only test versions with edit_region API available
+    if not mc.connection.check_if_feature_exists("edit_region_improved"):
+        pytest.skip("edit_region API not available in this version of Motor-CAD")
+    if not mc.connection.check_if_feature_exists("internal_create_geometry"):
+        pytest.skip("internal_create_geometry API not available in this version of Motor-CAD")
+
+    region_name = "Stator"
+    new_material = "M470-50A"
+    new_mesh_length = 0.1
+    new_colour = (255, 255, 0)
+    new_region_type = RegionType.rotor
+    new_lamination_type = "Solid"
+
+    mc.edit_region(
+        region_name,
+        material=new_material,
+        mesh_length=new_mesh_length,
+        colour=new_colour,
+        region_type=new_region_type,
+        lamination_type=new_lamination_type,
+    )
+
+    # Need to ensure motorcad is updated and synced before we get region
+    mc.connection.send_and_receive("Internal_CreateGeometry", [])
+
+    region = mc.get_region(region_name)
+    assert region.material == new_material
+    assert region.mesh_length == new_mesh_length
+
+
+def test_edit_magnet_region(mc_reset_to_default_on_teardown):
+    """Test edit_magnet_region updates magnet properties, verified via get_region."""
+    mc = mc_reset_to_default_on_teardown
+    # only test versions with edit_magnet_region API available
+    if not mc.connection.check_if_feature_exists("edit_region_improved"):
+        pytest.skip("edit_magnet_region API not available in this version of Motor-CAD")
+    if not mc.connection.check_if_feature_exists("internal_create_geometry"):
+        pytest.skip("internal_create_geometry API not available in this version of Motor-CAD")
+
+    mc.set_variable("GeometryTemplateType", 1)
+    mc.reset_adaptive_geometry()
+
+    region_name = "L1_1Magnet2"
+    new_br_multiplier = 1.5
+    new_magnet_angle = 45.0
+    new_magnet_polarity = "S"
+    new_magnetisation_direction = MagnetisationDirection.radial
+
+    mc.edit_region_magnet(
+        region_name,
+        br_multiplier=new_br_multiplier,
+        magnet_angle=new_magnet_angle,
+        magnet_polarity=new_magnet_polarity,
+        magnetisation_direction=new_magnetisation_direction,
+    )
+
+    # Need to ensure motorcad is updated and synced before we get region
+    mc.connection.send_and_receive("Internal_CreateGeometry", [])
+
+    magnet = mc.get_region(region_name)
+    assert isinstance(magnet, RegionMagnet)
+    assert magnet.br_multiplier == new_br_multiplier
+    assert magnet.magnet_angle == new_magnet_angle
+    assert magnet.magnet_polarity == new_magnet_polarity
+    assert magnet.magnetisation_direction == new_magnetisation_direction
+
+
+def test_check_region_inside_region_fully_contained(mc):
+    """Test case where region A is fully contained inside region B."""
+    #
+    #   |-----------|
+    #   |           |
+    #   |  |-----|  |
+    #   |  | A   |  |  ->  Region A is fully inside Region B
+    #   |  |-----|  |
+    #   |           |
+    #   |-----------|
+    #
+    if not mc.connection.check_if_feature_exists("check_region_inside_region"):
+        pytest.skip("check_region_inside_region API not available in this version of Motor-CAD")
+
+    # Create outer region (region B)
+    region_b = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_b.add_entity(geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(4, 0)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(4, 0), geometry.Coordinate(4, 4)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(4, 4), geometry.Coordinate(0, 4)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(0, 4), geometry.Coordinate(0, 0)))
+
+    # Create inner region (region A)
+    region_a = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_a.add_entity(geometry.Line(geometry.Coordinate(1, 1), geometry.Coordinate(3, 1)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(3, 1), geometry.Coordinate(3, 3)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(3, 3), geometry.Coordinate(1, 3)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(1, 3), geometry.Coordinate(1, 1)))
+
+    # Test with include_entity_overlap = False (fully contained)
+    is_inside = region_a.inside_region(region_b, False)
+    assert is_inside is True
+
+    # Test with include_entity_overlap = True (fully contained)
+    is_inside = region_a.inside_region(region_b, True)
+    assert is_inside is True
+
+
+def test_check_region_inside_region_not_inside(mc):
+    """Test case where region A is completely outside region B."""
+    #
+    #   |-----|
+    #   |  A  |
+    #   |-----|
+    #                   |-----|
+    #                   |  B  |  ->  Region A is not inside Region B
+    #                   |-----|
+    #
+    if not mc.connection.check_if_feature_exists("check_region_inside_region"):
+        pytest.skip("check_region_inside_region API not available in this version of Motor-CAD")
+
+    # Create region A
+    region_a = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(2, 0)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 0), geometry.Coordinate(2, 2)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 2), geometry.Coordinate(0, 2)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 2), geometry.Coordinate(0, 0)))
+
+    # Create region B (completely separate)
+    region_b = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_b.add_entity(geometry.Line(geometry.Coordinate(5, 5), geometry.Coordinate(7, 5)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(7, 5), geometry.Coordinate(7, 7)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(7, 7), geometry.Coordinate(5, 7)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(5, 7), geometry.Coordinate(5, 5)))
+
+    # Test with include_entity_overlap = False
+    is_inside = region_b.inside_region(region_a, False)
+    assert is_inside is False
+
+    # Test with include_entity_overlap = True
+    is_inside = region_b.inside_region(region_a, True)
+    assert is_inside is False
+
+
+def test_check_region_inside_region_partial_overlap(mc):
+    """Test case where regions partially overlap."""
+    #
+    #   |-----|
+    #   |  A  |-----|
+    #   |     |  B  |  ->  Region A partially overlaps with Region B
+    #   |-----|     |
+    #         |-----|
+    #
+    if not mc.connection.check_if_feature_exists("check_region_inside_region"):
+        pytest.skip("check_region_inside_region API not available in this version of Motor-CAD")
+
+    # Create region A
+    region_a = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(2, 0)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 0), geometry.Coordinate(2, 2)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 2), geometry.Coordinate(0, 2)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 2), geometry.Coordinate(0, 0)))
+
+    # Create region B (overlapping)
+    region_b = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_b.add_entity(geometry.Line(geometry.Coordinate(1, 1), geometry.Coordinate(3, 1)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(3, 1), geometry.Coordinate(3, 3)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(3, 3), geometry.Coordinate(1, 3)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(1, 3), geometry.Coordinate(1, 1)))
+
+    # Test with include_entity_overlap = False (not fully contained)
+    is_inside = region_b.inside_region(region_a, False)
+    assert is_inside is False
+
+    # Test with include_entity_overlap = True
+    is_inside = region_b.inside_region(region_a, True)
+    assert is_inside is False
+
+
+def test_check_region_inside_region_touching_edge(mc):
+    """Test case where region A touches the edge of region B."""
+    #
+    #   |-----------|
+    #   ||-----|    |
+    #   || A   |    |  ->  Region A touches edge of Region B
+    #   ||-----|    |
+    #   |-----------|
+    #
+    if not mc.connection.check_if_feature_exists("check_region_inside_region"):
+        pytest.skip("check_region_inside_region API not available in this version of Motor-CAD")
+
+    # Create outer region (region B)
+    region_b = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_b.add_entity(geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(4, 0)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(4, 0), geometry.Coordinate(4, 4)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(4, 4), geometry.Coordinate(0, 4)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(0, 4), geometry.Coordinate(0, 0)))
+
+    # Create region A (touching left edge of B)
+    region_a = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 1), geometry.Coordinate(2, 1)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 1), geometry.Coordinate(2, 3)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 3), geometry.Coordinate(0, 3)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 3), geometry.Coordinate(0, 1)))
+
+    # Test with include_entity_overlap = False (region not inside)
+    is_inside = region_a.inside_region(region_b, False)
+    assert is_inside is False
+
+    # Test with include_entity_overlap = True
+    is_inside = region_a.inside_region(region_b, True)
+    assert is_inside is True
+
+
+def test_check_region_inside_region_circular_regions(mc):
+    """Test case with circular regions using arcs."""
+    #
+    #       o
+    #     /   \
+    #    |  o  |
+    #    | / \ |   ->  Inner circle is fully inside outer circle
+    #    | \_/ |
+    #    |     |
+    #     \___/
+    #
+    if not mc.connection.check_if_feature_exists("check_region_inside_region"):
+        pytest.skip("check_region_inside_region API not available in this version of Motor-CAD")
+
+    # Create outer circular region (region B)
+    region_b = geometry.Region(RegionType.stator_air)
+    region_b.add_entity(
+        geometry.Arc(
+            geometry.Coordinate(5, 0),
+            geometry.Coordinate(-5, 0),
+            geometry.Coordinate(0, 0),
+            5,
+        )
+    )
+    region_b.add_entity(
+        geometry.Arc(
+            geometry.Coordinate(-5, 0),
+            geometry.Coordinate(5, 0),
+            geometry.Coordinate(0, 0),
+            5,
+        )
+    )
+
+    # Create inner circular region (region A)
+    region_a = geometry.Region(RegionType.stator_air)
+    region_a.add_entity(
+        geometry.Arc(
+            geometry.Coordinate(2, 0),
+            geometry.Coordinate(-2, 0),
+            geometry.Coordinate(0, 0),
+            2,
+        )
+    )
+    region_a.add_entity(
+        geometry.Arc(
+            geometry.Coordinate(-2, 0),
+            geometry.Coordinate(2, 0),
+            geometry.Coordinate(0, 0),
+            2,
+        )
+    )
+
+    # Test with include_entity_overlap = False (fully contained)
+    is_inside = mc.check_region_inside_region(region_a, region_b, False)
+    assert is_inside is True
+
+    # Test with include_entity_overlap = True
+    is_inside = mc.check_region_inside_region(region_a, region_b, True)
+    assert is_inside is True
+
+
+def test_check_region_inside_region_identical_regions(mc):
+    """Test case where both regions are identical."""
+    #
+    #   |-----|
+    #   |  A  |
+    #   |     |  ->  Region A is identical to Region B
+    #   |  B  |
+    #   |-----|
+    #
+    # Create identical regions
+    if not mc.connection.check_if_feature_exists("check_region_inside_region"):
+        pytest.skip("check_region_inside_region API not available in this version of Motor-CAD")
+
+    region_a = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(2, 0)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 0), geometry.Coordinate(2, 2)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(2, 2), geometry.Coordinate(0, 2)))
+    region_a.add_entity(geometry.Line(geometry.Coordinate(0, 2), geometry.Coordinate(0, 0)))
+
+    region_b = geometry.Region(RegionType.stator_air, motorcad_instance=mc)
+    region_b.add_entity(geometry.Line(geometry.Coordinate(0, 0), geometry.Coordinate(2, 0)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(2, 0), geometry.Coordinate(2, 2)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(2, 2), geometry.Coordinate(0, 2)))
+    region_b.add_entity(geometry.Line(geometry.Coordinate(0, 2), geometry.Coordinate(0, 0)))
+
+    # Test with include_entity_overlap = False
+    is_inside = mc.check_region_inside_region(region_a, region_b, False)
+    assert is_inside is False
+
+    # Test with include_entity_overlap = True
+    is_inside = mc.check_region_inside_region(region_a, region_b, True)
+    assert is_inside is True

@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -27,6 +27,7 @@ Motor-CAD E-magnetic example script
 ===================================
 This example provides a Motor-CAD E-magnetic script to run calculations and plot results.
 """
+
 # %%
 # This script will change model parameter values (geometry, winding pattern and materials),
 # run magnetic calculations, extract and plot results.

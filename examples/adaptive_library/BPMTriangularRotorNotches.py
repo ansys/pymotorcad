@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -28,6 +28,7 @@ Triangular Rotor Notches for IPM
 This script applies the adaptive templates functionality to create triangular rotor notches to
 improve NVH performance.
 """
+
 # %%
 # .. note::
 #    For more information on the use of Adaptive Templates in Motor-CAD, and how to create, modify
@@ -80,6 +81,7 @@ import sys
 import tempfile
 
 import ansys.motorcad.core as pymotorcad
+from ansys.motorcad.core.geometry import RegionType
 from ansys.motorcad.core.geometry_shapes import triangular_notch
 
 # %%
@@ -231,7 +233,13 @@ for notch_loop in range(0, number_notches):
         notch_centre_angle = notch_centre_angle + notch_angle
 
     # generate a triangular notch region
-    notch = triangular_notch(rotor_radius, notch_angular_width, notch_centre_angle, notch_depth)
+    notch = triangular_notch(
+        rotor_radius,
+        notch_angular_width,
+        notch_centre_angle,
+        notch_depth,
+        region_type=RegionType.rotor_pocket,
+    )
 
     # notch properties
     notch.name = notch_name

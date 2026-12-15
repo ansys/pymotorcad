@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -27,6 +27,7 @@ E-magnetic
 ==========
 This example demonstrates internal scripting E-Mag functionality
 """
+
 import ansys.motorcad.core as pymotorcad
 
 mc = pymotorcad.MotorCAD()

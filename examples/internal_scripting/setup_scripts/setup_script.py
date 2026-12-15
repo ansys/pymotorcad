@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -188,6 +188,9 @@ def run_thermal_transient_demo(mc):
     # Set transient definition to torque - 100Nm
     mc.set_variable("Simple_Transient_Definition", 1)
     mc.set_variable("Simple_Transient_Torque", 100)
+    # %%
+    # Set transient endpoint definition to Fixed Duration (default)
+    mc.set_variable("EndPoint_Definition", 0)
     # %%
     # Solve thermal model
     mc.do_transient_analysis()

@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,11 +21,14 @@
 # SOFTWARE.
 
 """
+.. _ref_Trapezoidal_Ducts:
+
 Trapezoidal ducts
 =================
 This script applies the adaptive templates functionality to modify rectangular ducts
 into trapezoidal ducts.
 """
+
 # %%
 # Perform required imports
 # ------------------------

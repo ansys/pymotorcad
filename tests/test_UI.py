@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,11 +21,19 @@
 # SOFTWARE.
 
 import os
+import platform
 
 import pytest
 
 from RPC_Test_Common import get_temp_files_dir_path, reset_to_default_file
 from ansys.motorcad.core import MotorCAD
+
+pytestmark = pytest.mark.headless_incompatible
+
+if platform.system() == "Windows":
+    pass
+else:
+    pytest.skip("UI tests are only supported on Windows", allow_module_level=True)
 
 
 @pytest.fixture(scope="module")
@@ -42,7 +50,9 @@ def mc_ui():
     motorcad_instance_ui.set_variable("MessageDisplayState", 2)
     reset_to_default_file(motorcad_instance_ui)
 
-    return motorcad_instance_ui
+    yield motorcad_instance_ui
+
+    motorcad_instance_ui.quit()
 
 
 def test_show_message(mc_ui):
@@ -73,7 +83,7 @@ def test_set_motorlab_context(mc_ui):
 
 
 def test_save_screen_to_file(mc_ui):
-    file_path = get_temp_files_dir_path() + r"\screen.png"
+    file_path = os.path.join(get_temp_files_dir_path(), "screen.png")
 
     mc_ui.save_screen_to_file("Radial", file_path)
 
@@ -102,4 +112,13 @@ def test_clear_messages(mc_ui):
     assert (test_message in message for message in mc_ui.get_messages(0))
 
     mc_ui.clear_messages()
-    assert mc_ui.get_messages(0) == [""]
+
+    messages = mc_ui.get_messages(0)
+
+    if messages == [""]:
+        assert True
+    elif (len(messages) == 1) and ("pymotorcad: get_messages" in messages[0]):
+        # get_messages might get logged if using Motor-CAD in debug mode
+        assert True
+    else:
+        assert False

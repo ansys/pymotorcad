@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -22,10 +22,11 @@
 
 """
 Material and Mesh Properties
-=================
+============================
 This script applies the adaptive templates functionality to modify material and mesh properties
 in a turbocharger machine.
 """
+
 # %%
 # .. note::
 #    Adaptive Templates material and mesh properties described in this example require v2025.1.1
@@ -49,7 +50,15 @@ import sys
 import tempfile
 
 import ansys.motorcad.core as pymotorcad
-from ansys.motorcad.core.geometry import Arc, Coordinate, EntityList, Line, Region, rt_to_xy
+from ansys.motorcad.core.geometry import (
+    Arc,
+    Coordinate,
+    EntityList,
+    Line,
+    Region,
+    RegionType,
+    rt_to_xy,
+)
 
 # %%
 # Connect to Motor-CAD
@@ -112,7 +121,7 @@ mc.set_adaptive_parameter_default(
 
 # %%
 # Create points and entities for rotor band
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 rt_region = mc.get_region("Rotor")  # get the rotor region
 st_bore = mc.get_variable("Stator_Bore")  # Get the stator inner diameter
@@ -134,9 +143,9 @@ arc_rt = Arc(p4, p3, centre=None, radius=-rt_band_radius)
 
 # %%
 # Create rotor band region with material and mesh properties
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-rt_band = Region()
+rt_band = Region(region_type=RegionType.rotor)
 rt_band.name = "rotor band"
 rt_band.entities = EntityList([line_1, arc_mag, line_2, arc_rt])
 rt_band.duplications = rt_region.duplications
@@ -161,7 +170,7 @@ mc.set_region(rt_band)
 
 # %%
 # Run the EMag (On Load > Torque) calculation
-# ------------------------------------------
+# -------------------------------------------
 # The flux density distribution of the rotor with rotor band will be visible as shown below.
 
 # %%

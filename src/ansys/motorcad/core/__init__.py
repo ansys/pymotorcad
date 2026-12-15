@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -21,11 +21,13 @@
 # SOFTWARE.
 
 """PyMotorCAD is a Python RPC-JSON interface for Motor-CAD."""
+
 try:
     import importlib.metadata as importlib_metadata
 except ModuleNotFoundError:  # pragma: no cover
     import importlib_metadata
 
+from ansys.motorcad.core.enums import MessageDisplayLevel, MotorCADContext
 import ansys.motorcad.core.geometry
 from ansys.motorcad.core.motorcad_methods import MotorCAD, MotorCADCompatibility
 from ansys.motorcad.core.rpc_client_core import (

@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -28,6 +28,7 @@ Curved Rotor Flux Barriers for SYNCREL U-Shape
 This script applies the adaptive templates functionality to alter SYNCREL U-Shape rotor template to
 use curved rotor pockets.
 """
+
 # %%
 # .. note::
 #    For more information on the use of Adaptive Templates in Motor-CAD,

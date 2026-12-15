@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -22,6 +22,108 @@
 
 """Contains data classes for getting whole datastore from Motor-CAD."""
 
+from collections.abc import Iterable
+from enum import Enum
+from typing import Any
+
+supported_iters = (list, tuple)
+
+
+class DataTypes(Enum):
+    """enumerators of Input/Output category for datastore filtering."""
+
+    input = [0, 1, 6]
+    output = 2
+    settings = 3
+    persistent = 4
+    deprecated = 5
+    compatibility = [7, 8, 9, 10, 11, 12]
+    recommended = [13, 14, 15, 16, 17]
+    unsupported = [18, 19, 20, 21, 22, 23]
+
+
+def _get_base_python_type(var):
+    """Get the base Python type of variable.
+
+    Parameters
+    ----------
+    var : Any
+        The variable to check.
+
+    Returns
+    -------
+    type
+        The base Python type of the variable.
+    """
+    if isinstance(var, str):
+        return str
+    elif isinstance(var, supported_iters):
+        # Must be after str as this is also an iterable and will be caught by the Iterable check.
+        if len(var) > 0:
+            return _get_base_python_type(var[0])
+        else:
+            return Any
+    else:
+        return type(var)
+
+
+def _convert_var_type_to_python(var_type):
+    """Convert the var_type to a native Python representation.
+
+    Parameters
+    ----------
+    var_type : int
+        The var_type value from Motor-CAD.
+
+    Returns
+    -------
+    type
+        The corresponding Python type for the var_type.
+    """
+    match var_type:
+        case 0:  # varEmpty
+            return type(None)
+        case 1:  # varNull
+            return type(None)
+        case 3:  # varInteger
+            return int
+        case 5:  # varDouble
+            return float
+        case 8:  # varOleStr
+            return str
+        case 11:  # varBoolean
+            return bool
+        case 256:  # varString
+            return str
+    return type(None)
+
+
+def _convert_var_type_to_motorcad(python_type):
+    """Convert the Python type to a Motor-CAD var_type representation.
+
+    Parameters
+    ----------
+    python_type : type
+        The Python type to convert.
+
+    Returns
+    -------
+    int
+        The corresponding Motor-CAD var_type value.
+    """
+    if python_type is type(None):
+        return 0  # varEmpty
+    elif python_type is int:
+        return 3  # varInteger
+    elif python_type is float:
+        return 5  # varDouble
+    elif python_type is str:
+        return 256  # varString
+    elif python_type is bool:
+        return 11  # varBoolean
+    else:
+        return 12  # varVariant (default for unsupported or unknown types)
+
 
 class DataStoreRecord:
     """Object to store data records from Motor-CAD.
@@ -39,6 +141,7 @@ class DataStoreRecord:
         self.default_value = None
 
         self.units = None
+        self.var_type = None
         self.input_or_output_type = None
 
         self.record_name = ""
@@ -93,8 +196,9 @@ class DataStoreRecord:
 
         Parameters
         ----------
-        inout_list : list | None
-            list of integers that define the data type (e.g. input type, compatibility type, etc).
+        inout_list : list[DataTypes] | None
+            list of DataType enum that define the data type (e.g. DataTypes.input,
+            DataTypes.compatibility, etc).
 
         Returns
         -------
@@ -103,7 +207,17 @@ class DataStoreRecord:
         if inout_list is None:
             return True
         else:
-            return self.input_or_output_type in inout_list
+            result = False
+            for inout_type in inout_list:
+                if isinstance(inout_type.value, list):
+                    if self.input_or_output_type in inout_type.value:
+                        result = True
+                        break
+                else:
+                    if self.input_or_output_type is inout_type.value:
+                        result = True
+                        break
+            return result
 
     def to_json(self):
         """Convert DatastoreRecord to a serialisable dictionary for JSON export.
@@ -127,6 +241,7 @@ class DataStoreRecord:
             "use_min_value": self.use_min_value,
             "max_value": self.max_value,
             "min_value": self.min_value,
+            "var_type": _convert_var_type_to_motorcad(self.var_type),
         }
         return record_dict
 
@@ -181,6 +296,73 @@ class DataStoreRecord:
             datastore_record.max_value = json["max_value"]
         if datastore_record.use_min_value:
             datastore_record.min_value = json["min_value"]
+
+        # Convert the var_type to a native Python representation for easier use in Python.
+        if "var_type" in json:
+            datastore_record.var_type = _convert_var_type_to_python(json["var_type"])
+        else:
+            # Needed if Motor-CAD doesn't include var_type, or loading from a file without it
+            datastore_record.var_type = _get_base_python_type(datastore_record.current_value)
+
+        return datastore_record
+
+    @classmethod
+    def from_dict(cls, key, value, parent_datastore):
+        """Create a DataStore object from dictionary value data.
+
+        Parameters
+        ----------
+        key : str
+            Key of the record. The name of the variable.
+        value : Any
+            Value of the record. Can be a single value, 1D array, or 2D array.
+        parent_datastore : Datastore
+            records must belong to a dataStore
+
+        Returns
+        -------
+        DataStoreRecord or DataStoreRecordArray or DataStoreRecordArray2D
+        """
+        if isinstance(value, Iterable) and not isinstance(value, (str, *supported_iters)):
+            raise ValueError(
+                f"Value for key '{key}' is an unsupported iterable type: {type(value)}. "
+                f"Only str, and {supported_iters} are supported."
+            )
+
+        if isinstance(value, DataStoreRecord):
+            datastore_record = value
+            datastore_record.update_parent(parent_datastore)
+        elif isinstance(value, str):
+            # Check for string first as it will count as an iterable, but should be considered
+            # differently.
+            datastore_record = cls(parent_datastore)
+            datastore_record.current_value = value
+            datastore_record.var_type = str
+        elif isinstance(value, supported_iters):
+            if (
+                (len(value) > 0)
+                and isinstance(value[0], supported_iters)
+                and not isinstance(value[0], str)
+            ):
+                datastore_record = DataStoreRecordArray2D(parent_datastore)
+                datastore_record.current_value = value
+                datastore_record.array_length_2d = (len(value), len(value[0]))
+                datastore_record.is_array_2d = True
+                datastore_record.var_type = _get_base_python_type(value)
+            else:
+                datastore_record = DataStoreRecordArray(parent_datastore)
+                datastore_record.current_value = value
+                datastore_record.array_length = len(value)
+                datastore_record.is_array = True
+                datastore_record.var_type = _get_base_python_type(value)
+        else:
+            datastore_record = cls(parent_datastore)
+            datastore_record.current_value = value
+            datastore_record.var_type = type(value)
+
+        datastore_record.record_name = key
+        datastore_record.activex_name = key
+        datastore_record.alternative_activex_name = "xxx"
 
         return datastore_record
 
@@ -406,9 +588,9 @@ class Datastore(dict):
             datastore_record_object = DataStoreRecord.from_json(datastore_record_json, datastore)
             datastore[datastore_record_json["activex_name"]] = datastore_record_object
 
-            datastore.__activex_names__[
-                datastore_record_json["activex_name"].lower()
-            ] = datastore_record_json["activex_name"]
+            datastore.__activex_names__[datastore_record_json["activex_name"].lower()] = (
+                datastore_record_json["activex_name"]
+            )
             if datastore_record_json["alternative_activex_name"] != "xxx":
                 # Parameter also has an alternative name. Add it to another dict to search quickly.
                 datastore.__activex_names__[
@@ -423,11 +605,10 @@ class Datastore(dict):
         datastore = cls()
 
         for key, value in datastore_dict.items():
-            datastore[key] = value
-            datastore[key].update_parent(datastore)
+            datastore[key] = DataStoreRecord.from_dict(key, value, datastore)
 
             datastore.__activex_names__[key.lower()] = key
-            if value.alternative_activex_name != "xxx":
+            if datastore[key].alternative_activex_name != "xxx":
                 # Parameter also has an alternative name. Add it to another dict to search quickly.
                 datastore.__activex_names__[value.alternative_activex_name.lower()] = key
 
