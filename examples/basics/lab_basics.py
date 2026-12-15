@@ -58,7 +58,7 @@ mcad = pymotorcad.MotorCAD()
 # Disable popup messages
 # ~~~~~~~~~~~~~~~~~~~~~~
 
-mcad.set_variable("MessageDisplayState", 2)
+mcad.messageconfig.disable_popups()
 
 # %%
 # Open relevant file

@@ -463,7 +463,7 @@ class MotorCADTwinModel:
         self.customPowerInjections = []
 
         self.mcad = pymotorcad.MotorCAD()
-        self.mcad.set_variable("MessageDisplayState", 2)
+        self.mcad.messageconfig.disable_popups()
         # check which Motor-CAD version is being used as this affects the resistance matrix format
         self.motorcadV2025OrNewer = self.mcad.connection.check_version_at_least("2025.0")
         self.mcad.load_from_file(str(self.inputMotFilePath))

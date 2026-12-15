@@ -270,7 +270,7 @@ def perform_calibration(parallel_workers):
     # instance will be closed before the optimisation begins, and separate instances will be opened
     # for each parallel worker during the optimisation.
     mcad = pymotorcad.MotorCAD()
-    mcad.set_variable("MessageDisplayState", 2)
+    mcad.messageconfig.disable_popups()
 
     # 3. Create a Motor-CAD model for each testcase
     testcase_filepaths = get_testcase_motfiles(
@@ -383,7 +383,7 @@ def load_testcase_data(inputs_folder):
 # e. Disable temperature scaling of the copper loss. The input electrical power has been measured at
 #    steady state (it is effectively already scaled), so these are the absolute values.
 def create_base_motfile(mcad, working_folder):
-    mcad.set_variable("MessageDisplayState", 2)
+    mcad.messageconfig.disable_popups()
     mcad.load_template("e10")
     mcad.show_thermal_context()
 
@@ -860,7 +860,7 @@ def open_motorcad_instances():
     # global mc exists as a separate global variable in each parallel worker / process
     global mc
     mc = pymotorcad.MotorCAD()
-    mc.set_variable("MessageDisplayState", 2)
+    mc.messageconfig.disable_popups()
 
 
 # This function closes the Motor-CAD instances. It requires a dummy argument due to it being called
@@ -1011,7 +1011,7 @@ def collate_results(
     new_columns = temp_f_mcad + temp_r_mcad + cf_f_mcad + cf_r_mcad
 
     mcad = pymotorcad.MotorCAD()
-    mcad.set_variable("MessageDisplayState", 2)
+    mcad.messageconfig.disable_popups()
 
     # For each testcase, load in the optimised MOT file and extract the calculated enamel
     # temperatures and correlation factors, and save these to the results dataframe. The results
