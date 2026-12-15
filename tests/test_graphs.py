@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -19,8 +19,6 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-
-# import pytest
 
 from RPC_Test_Common import almost_equal, almost_equal_percentage, reset_to_default_file
 
@@ -112,7 +110,7 @@ def test_get_heatflow_graph(mc):
     mc.do_transient_analysis()
 
     x, y = mc.get_heatflow_graph("TVent Airgap to Rotor Surface")
-    # This should be the same grap series
+    # This should be the same graph series
     x1, y1 = mc.get_heatflow_graph(400524)
 
     assert len(x) == len(y) == 11
