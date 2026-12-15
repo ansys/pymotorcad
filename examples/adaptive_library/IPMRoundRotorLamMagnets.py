@@ -103,7 +103,7 @@ if pymotorcad.is_running_in_internal_scripting():
 else:
     mc = pymotorcad.MotorCAD(keep_instance_open=True)
     # Disable popup messages
-    mc.set_variable("MessageDisplayState", 2)
+    mc.messageconfig.disable_popups()
     mc.set_visible(True)
     mc.load_template("e10")
     mc.set_variable("CornerRounding_Rotor", 0)
@@ -153,13 +153,13 @@ L2_magnet_corner_radius = mc.get_adaptive_parameter_value("L2 Magnet Corner Radi
 geometry_tree = mc.get_geometry_tree()
 
 # %%
-# Create a dictionary object to store magnet and pocket geometry nodes from the geometry tree
+# Create a dictionary object to store magnet and pocket geometry regions from the geometry tree
 regions_to_round = {}
 
 # %%
 # Get the magnet regions from the geometry tree. Find magnets using the RegionType attribute. Store
 # the magnets in the ``regions_to_round`` dictionary.
-regions_to_round["magnets"] = geometry_tree.get_nodes_from_type(RegionType.magnet)
+regions_to_round["magnets"] = geometry_tree.get_regions_of_type(RegionType.magnet)
 
 # %%
 # Get the corresponding rotor pocket regions from the geometry tree. Check whether the magnet is a
@@ -180,10 +180,10 @@ for magnet in regions_to_round["magnets"]:
         regions_to_round["magnet is child of pocket?"].append(True)
     else:
         regions_to_round["magnet is child of pocket?"].append(False)
-        for node in geometry_tree.get_nodes_from_type(RegionType.rotor_pocket):
-            for point in node.points:
+        for region in geometry_tree.get_regions_of_type(RegionType.rotor_pocket):
+            for point in region.points:
                 if point in magnet.points:
-                    magnet_rotor_pockets.append(node)
+                    magnet_rotor_pockets.append(region)
                     break
     regions_to_round["rotor pockets"].append(magnet_rotor_pockets)
 # %%
@@ -205,8 +205,7 @@ for i in range(len(regions_to_round["magnets"])):
         regions_to_round["full rotor cutouts"].append(rotor_pockets)
     else:
         magnet.unite(rotor_pockets)
-        magnet.key = f"Full Rotor Cutout_{i+1}"
-        magnet.name = magnet.key
+        magnet.name = f"Full Rotor Cutout_{i+1}"
         full_rotor_cutout.append(magnet)
         regions_to_round["full rotor cutouts"].append(full_rotor_cutout)
 
