@@ -396,7 +396,6 @@ def test__resolve_localhost():
 
 @pytest.mark.licensing
 def test_blackbox_licencing(has_27r1):
-    print(has_27r1)
     if has_27r1:
         # Blackbox license is not available on the licence server.
         # For 27R1 and later, this will fail to start MotorCAD.
