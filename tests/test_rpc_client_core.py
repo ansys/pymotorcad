@@ -448,34 +448,27 @@ def test_show_gui(mc, has_27r1):
     if not has_27r1:
         pytest.skip("show_gui requires Motor-CAD 2027.0 or later")
 
+    mc1 = MotorCAD(show_gui=False)
     try:
-        # Ensure MOTORCAD_LICENCE_TYPE is set to new licence type for this test.
-        # Old license type will attempt to check out a 'motorcad' licence and fail.
-        # This case is already tested in test_oldmotorcad_nogui.
-        environ["MOTORCAD_LICENCE_TYPE"] = "1"
-        mc1 = MotorCAD(show_gui=False)
-        try:
-            assert environ.get("MOTORCAD_SHOWGUI") == "0"
-        finally:
-            mc1.quit()
-
-        mc2 = MotorCAD(show_gui=True)
-        try:
-            assert environ.get("MOTORCAD_SHOWGUI") == "1"
-        finally:
-            mc2.quit()
-            del environ["MOTORCAD_SHOWGUI"]
-
-        mc3 = MotorCAD()
-        try:
-            assert "MOTORCAD_SHOWGUI" not in environ
-        finally:
-            mc3.quit()
-
-        with pytest.warns(UserWarning, match="show_gui has no effect"):
-            MotorCAD(open_new_instance=False, port=mc.connection._port, show_gui=True)
+        assert environ.get("MOTORCAD_SHOWGUI") == "0"
     finally:
-        environ.pop("MOTORCAD_LICENCE_TYPE", None)
+        mc1.quit()
+
+    mc2 = MotorCAD(show_gui=True)
+    try:
+        assert environ.get("MOTORCAD_SHOWGUI") == "1"
+    finally:
+        mc2.quit()
+        del environ["MOTORCAD_SHOWGUI"]
+
+    mc3 = MotorCAD()
+    try:
+        assert "MOTORCAD_SHOWGUI" not in environ
+    finally:
+        mc3.quit()
+
+    with pytest.warns(UserWarning, match="show_gui has no effect"):
+        MotorCAD(open_new_instance=False, port=mc.connection._port, show_gui=True)
 
 
 @pytest.mark.licensing
