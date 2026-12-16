@@ -137,6 +137,9 @@ def clean_motorcad_env(request):
     Clean environment variables only for tests marked with @pytest.mark.licensing.
     """
     if not request.node.get_closest_marker("licensing"):
+        # Ensure that the new licensing method is used for new instances of MotorCAD unless
+        # overridden by the test.
+        os.environ["MOTORCAD_LICENCE_TYPE"] = "1"
         yield
         return
     else:
