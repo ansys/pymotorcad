@@ -19,11 +19,19 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
+import os
+
 import pytest
 
 from RPC_Test_Common import reset_temp_file_folder, reset_to_default_file
 from ansys.motorcad.core import MotorCAD
 from ansys.motorcad.core.rpc_client_core import _MotorCADConnection
+
+MOTORCAD_ENV_VARS = (
+    "MOTORDES_BLACKBOX",
+    "MOTORCAD_LICENCE_TYPE",
+    "MOTORCAD_SHOWGUI",
+)
 
 
 def pytest_addoption(parser):
@@ -68,7 +76,7 @@ def enforce_headless(pytestconfig):
 @pytest.fixture(scope="session")
 def mc():
     """Set up test environment for whole unit of tests"""
-    motorcad_instance = MotorCAD()
+    motorcad_instance = MotorCAD(use_new_license_type=True)
     # Disable messages if opened with UI
     if motorcad_instance.connection.check_if_feature_exists("motor_cad_messager"):
         motorcad_instance.messageconfig.disable_popups()
@@ -81,6 +89,11 @@ def mc():
     motorcad_instance.quit()
 
 
+@pytest.fixture(scope="session")
+def has_27r1(mc):
+    return mc.connection.check_version_at_least("2027.0")
+
+
 @pytest.fixture(scope="function")
 def mc_reset_to_default_on_teardown(mc):
     """Set up test environment for whole unit of tests"""
@@ -91,7 +104,7 @@ def mc_reset_to_default_on_teardown(mc):
 @pytest.fixture(scope="session")
 def mc_fea_old():
     """Old fea geometry tests cause lots of conflicts - use a new MotorCAD"""
-    motorcad_instance_fea_old = MotorCAD()
+    motorcad_instance_fea_old = MotorCAD(use_new_license_type=True)
     # Disable messages if opened with UI
     if motorcad_instance_fea_old.connection.check_if_feature_exists("motor_cad_messager"):
         motorcad_instance_fea_old.messageconfig.disable_popups()
@@ -105,13 +118,34 @@ def mc_fea_old():
 
 
 @pytest.fixture(scope="session")
-def mc_headless(mc):
+def mc_headless(mc, has_27r1):
     """Launch a fully headless Motor-CAD instance for testing GUI-only method warnings."""
-    if not mc.connection.check_version_at_least("2027.0"):
+    if not has_27r1:
         pytest.skip("full_headless requires Motor-CAD 2027.0 or later")
 
-    mc_headless = MotorCAD(full_headless=True)
+    mc_headless = MotorCAD(full_headless=True, use_new_license_type=True)
     reset_to_default_file(mc_headless)
 
     yield mc_headless
     mc_headless.quit()
+
+
+@pytest.fixture(autouse=True)
+def clean_motorcad_env(request):
+    """Clear Motor-CAD constructor environment overrides before each test.
+
+    Clean environment variables only for tests marked with @pytest.mark.licensing.
+    """
+    if not request.node.get_closest_marker("licensing"):
+        yield
+        return
+    else:
+        for var in MOTORCAD_ENV_VARS:
+            os.environ.pop(var, None)
+
+        try:
+            yield
+        finally:
+            # Also clean up after the test
+            for var in MOTORCAD_ENV_VARS:
+                os.environ.pop(var, None)

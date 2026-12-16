@@ -76,8 +76,8 @@ def test_export_matrices(mc):
     assert os.path.exists(os.path.join(get_temp_files_dir_path(), "temp_test_file.tmf"))
 
 
-def test_load_reduced_nodes(mc):
-    if not mc.connection.check_version_at_least("2027.0"):
+def test_load_reduced_nodes(mc, has_27r1):
+    if not has_27r1:
         pytest.skip("load_reduced_nodes API not available in this version of Motor-CAD")
 
     mc.load_reduced_nodes(os.path.join(get_test_files_dir_path(), "ReducedNodes.rnm"))

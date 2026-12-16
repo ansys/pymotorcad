@@ -147,9 +147,9 @@ def test_set_get_winding_coil(mc):
     assert turns == turns_test
 
 
-def test_check_if_geometry_is_valid(mc):
+def test_check_if_geometry_is_valid(mc, has_27r1):
     # base_test_file should have valid geometry
-    if mc.connection.check_version_at_least("2027.0"):
+    if has_27r1:
         mc.check_if_geometry_is_valid(0, MotorCADContext.magnetic)
     else:
         mc.check_if_geometry_is_valid(0)
@@ -159,13 +159,13 @@ def test_check_if_geometry_is_valid(mc):
     mc.set_variable("Slot_Depth", 50)
     # Invalid geometry gives a warning rather than stopping the script
     with pytest.warns(MotorCADWarning):
-        if mc.connection.check_version_at_least("2027.0"):
+        if has_27r1:
             mc.check_if_geometry_is_valid(0, MotorCADContext.magnetic)
         else:
             mc.check_if_geometry_is_valid(0)
 
     # Check resetting geometry works
-    if mc.connection.check_version_at_least("2027.0"):
+    if has_27r1:
         mc.check_if_geometry_is_valid(1, MotorCADContext.magnetic)
     else:
         mc.check_if_geometry_is_valid(1)
