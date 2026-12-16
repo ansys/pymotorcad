@@ -396,22 +396,20 @@ def test__resolve_localhost():
 
 @pytest.mark.licensing
 def test_blackbox_licencing(has_27r1):
-    # get_licence() is deprecated in 27R1 as MotorCAD checks out the license on startup,
-    # so an exception will be raised on startup to give test failure.
-    # Don't need to check the licence explicitly.
     if has_27r1:
-        # blackbox license is not available on the licence server.
+        # Blackbox license is not available on the licence server.
         # For 27R1 and later, this will fail to start MotorCAD.
         with pytest.raises(MotorCADError, match="Motor-CAD failed to get a license"):
             mc1 = MotorCAD(use_blackbox_licence=True)
             mc1.quit()
     else:
+        # Test blackbox licence type with Motor-CAD 2026.0 or earlier
+        # Will fall back to other licence.
         mc1 = MotorCAD(use_blackbox_licence=True)
         try:
             # Not sure it's possible to assert that only a blackbox licence was consumed
             # Just check it works for now
-            if not has_27r1:
-                mc1.get_licence()
+            assert mc1.get_licence() is not None
         finally:
             mc1.quit()
 
@@ -420,7 +418,7 @@ def test_blackbox_licencing(has_27r1):
         # Not sure it's possible to assert that only a non-blackbox licence was consumed
         # Just check it works for now
         if not has_27r1:
-            mc2.get_licence()
+            assert mc2.get_licence() is not None
     finally:
         mc2.quit()
 
@@ -430,7 +428,7 @@ def test_blackbox_licencing(has_27r1):
         # matches the default setting
         # Just check it works for now
         if not has_27r1:
-            mc3.get_licence()
+            assert mc3.get_licence() is not None
     finally:
         mc3.quit()
 
