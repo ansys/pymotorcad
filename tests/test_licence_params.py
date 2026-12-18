@@ -27,28 +27,9 @@ and no MotorCAD enterprise licences available.
 
 """
 
-import os
-
 import pytest
 
-from ansys.motorcad.core import MotorCAD
-
-MOTORCAD_ENV_VARS = (
-    "MOTORDES_BLACKBOX",
-    "MOTORCAD_LICENCE_TYPE",
-    "MOTORCAD_SHOWGUI",
-)
-
-
-@pytest.fixture(autouse=True)
-def clean_motorcad_env():
-    """Clear Motor-CAD constructor environment overrides before each test."""
-    for var in MOTORCAD_ENV_VARS:
-        os.environ.pop(var, None)
-    yield
-    # Also clean up after the test
-    for var in MOTORCAD_ENV_VARS:
-        os.environ.pop(var, None)
+from ansys.motorcad.core import MotorCAD, MotorCADError
 
 
 @pytest.mark.licensing
@@ -61,12 +42,16 @@ def is_motorcad_gui_visible(mc):
     Raises:
         Exception for non-visibility-related RPC failures
     """
-    try:
-        # This RPC requires the Motor-CAD UI to be visible.
-        mc.initialise_tab_names()
-        return True
-    except Exception as exc:
-        return False
+    if mc.connection.check_version_at_least("2027.0"):
+        # For 27R1 and later, use the new RPC method to check visibility.
+        return mc.get_visible()
+    else:
+        try:
+            # This RPC requires the Motor-CAD UI to be visible.
+            mc.initialise_tab_names()
+            return True
+        except Exception as exc:
+            return False
 
 
 # Test 1: old licence type with UI
@@ -75,10 +60,12 @@ def is_motorcad_gui_visible(mc):
 
 
 @pytest.mark.licensing
-def test_oldmotorcad_visible():
+def test_oldmotorcad_visible(has_27r1):
+    # Will fall back to new 'motorcad_gui' licence if old licence not available.
+    # Still works for 27R1
     mc = MotorCAD(use_new_license_type=False)
     assert mc.is_open()
-    if not mc.connection.check_version_at_least("2027.0"):
+    if not has_27r1:
         assert mc.get_licence() is None
     mc.get_messages(1)
     if not is_motorcad_gui_visible(mc):
@@ -92,27 +79,28 @@ def test_oldmotorcad_visible():
 
 
 @pytest.mark.licensing
-def test_oldmotorcad_nogui():
+def test_oldmotorcad_nogui(has_27r1):
     # Test old licence type without UI - expected to fail due to missing licence."""
-    # with pytest.raises(MotorCADError):
-    #     mc = MotorCAD(
-    #         use_new_license_type=False,
-    #         show_gui=False,
-    #     )
-    # try:
-    #     assert mc.is_open()
-    # finally:
-    #     if mc is not None:
-    #         mc.quit()
-    # have licence so will succeed
-    mc = MotorCAD(use_new_license_type=False, show_gui=False)
-    assert mc.is_open()
-    if not mc.connection.check_version_at_least("2027.0"):
+    if has_27r1:
+        # Will attempt to check out old 'motorcad' licence not available on the licence server
+        # For 27R1 and later, will raise a MotorCADError on startup.
+        with pytest.raises(MotorCADError, match="Motor-CAD failed to get a license"):
+            mc = MotorCAD(
+                use_new_license_type=False,
+                show_gui=False,
+            )
+            mc.quit()
+    else:
+        # have licence so will succeed
+        mc = MotorCAD(use_new_license_type=False, show_gui=False)
+        assert mc.is_open()
+        # get_licence() is deprecated for 27R1 and later.
+        # None indicates no licence. Expected for old licence type without GUI.
         assert mc.get_licence() is None
-    mc.get_messages(1)
-    if is_motorcad_gui_visible(mc):
-        assert True
-    mc.quit()
+        mc.get_messages(1)
+        if is_motorcad_gui_visible(mc):
+            assert True
+        mc.quit()
 
 
 # Test 3: using black box licence (also setting new licence method)
@@ -121,7 +109,7 @@ def test_oldmotorcad_nogui():
 
 
 @pytest.mark.licensing
-def test_newmotorcad_blackbox():
+def test_newmotorcad_blackbox(has_27r1):
     # Test old licence type without UI - expected to fail due to missing licence."""
     # with pytest.raises(MotorCADError):
     #     mc = MotorCAD(
@@ -142,8 +130,7 @@ def test_newmotorcad_blackbox():
         mc = MotorCAD(use_blackbox_licence=True, use_new_license_type=True)
 
     assert mc.is_open(), "Failed to open MotorCAD"
-    assert mc.is_open()
-    if not mc.connection.check_version_at_least("2027.0"):
+    if not has_27r1:
         assert mc.get_licence() is None
     mc.get_messages(1)
     if is_motorcad_gui_visible(mc):
@@ -153,10 +140,10 @@ def test_newmotorcad_blackbox():
 
 # test 4: new licence type with UI (not using black box licence)
 @pytest.mark.licensing
-def test_newmotorcad_withui():
+def test_newmotorcad_withui(has_27r1):
     mc = MotorCAD(use_new_license_type=True)
     assert mc.is_open(), "Failed to open MotorCAD"
-    if not mc.connection.check_version_at_least("2027.0"):
+    if not has_27r1:
         assert mc.get_licence() is None, "Failed to get licence"
     mc.get_messages(1)
     if not is_motorcad_gui_visible(mc):
@@ -166,13 +153,13 @@ def test_newmotorcad_withui():
 
 # test 5: new licence type without UI (not using black box licence)
 @pytest.mark.licensing
-def test_newmotorcad_withoutui():
+def test_newmotorcad_withoutui(has_27r1):
     mc = MotorCAD(
         use_new_license_type=True,
         show_gui=False,
     )
     assert mc.is_open()
-    if not mc.connection.check_version_at_least("2027.0"):
+    if not has_27r1:
         assert mc.get_licence() is None
     mc.get_messages(1)
     if is_motorcad_gui_visible(mc):
@@ -182,7 +169,7 @@ def test_newmotorcad_withoutui():
 
 # test6: try to set licence type when using existing instance
 @pytest.mark.licensing
-def test_existinginstance_withlicencetype():
+def test_existinginstance_withlicencetype(has_27r1):
     mc = MotorCAD(
         use_new_license_type=True,
         show_gui=False,
@@ -193,7 +180,7 @@ def test_existinginstance_withlicencetype():
     try:
         assert mc.is_open(), "Failed to open MotorCAD"
         assert mc2.is_open()
-        if not mc2.connection.check_version_at_least("2027.0"):
+        if not has_27r1:
             assert mc2.get_licence() is None
         mc2.get_messages(1)
         if is_motorcad_gui_visible(mc2):

@@ -79,8 +79,8 @@ def test_calculate_force_harmonics_temporal(mc):
     mc.calculate_force_harmonics_temporal()
 
 
-def test_do_weight_calculation(mc):
-    if mc.connection.check_version_at_least("2027.0"):
+def test_do_weight_calculation(mc, has_27r1):
+    if has_27r1:
         mc.do_weight_calculation(MotorCADContext.magnetic)
         mc.do_weight_calculation(MotorCADContext.thermal)
     else:

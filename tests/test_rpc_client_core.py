@@ -395,24 +395,29 @@ def test__resolve_localhost():
 
 
 @pytest.mark.licensing
-def test_blackbox_licencing():
-    # get_licence() is deprecated in 27R1 as MotorCAD checks out the license on startup,
-    # so an exception will be raised on startup to give test failure.
-    # Don't need to check the licence explicitly.
-    mc1 = MotorCAD(use_blackbox_licence=True)
-    try:
-        # Not sure it's possible to assert that only a blackbox licence was consumed
-        # Just check it works for now
-        if not mc1.connection.check_version_at_least("2027.0"):
+def test_blackbox_licencing(has_27r1):
+    if has_27r1:
+        # Blackbox license is not available on the licence server.
+        # For 27R1 and later, this will fail to start MotorCAD.
+        with pytest.raises(MotorCADError, match="Motor-CAD failed to get a license"):
+            mc1 = MotorCAD(use_blackbox_licence=True)
+            mc1.quit()
+    else:
+        # Test blackbox licence type with Motor-CAD 2026.0 or earlier
+        # Will fall back to other licence.
+        mc1 = MotorCAD(use_blackbox_licence=True)
+        try:
+            # Not sure it's possible to assert that only a blackbox licence was consumed
+            # Just check it works for now
             mc1.get_licence()
-    finally:
-        mc1.quit()
+        finally:
+            mc1.quit()
 
     mc2 = MotorCAD(use_blackbox_licence=False)
     try:
         # Not sure it's possible to assert that only a non-blackbox licence was consumed
         # Just check it works for now
-        if not mc2.connection.check_version_at_least("2027.0"):
+        if not has_27r1:
             mc2.get_licence()
     finally:
         mc2.quit()
@@ -422,14 +427,14 @@ def test_blackbox_licencing():
         # Not sure it's possible to check which licence type has been used, and whether this
         # matches the default setting
         # Just check it works for now
-        if not mc3.connection.check_version_at_least("2027.0"):
+        if not has_27r1:
             mc3.get_licence()
     finally:
         mc3.quit()
 
 
-def test_feature_exists_check(mc):
-    if mc.connection.check_version_at_least("2027.0"):
+def test_feature_exists_check(mc, has_27r1):
+    if has_27r1:
         geo_check_context = mc.connection.check_if_feature_exists(
             "check_if_geometry_is_valid_with_context"
         )
@@ -439,8 +444,8 @@ def test_feature_exists_check(mc):
 
 
 @pytest.mark.headless_incompatible
-def test_show_gui(mc):
-    if not mc.connection.check_version_at_least("2027.0"):
+def test_show_gui(mc, has_27r1):
+    if not has_27r1:
         pytest.skip("show_gui requires Motor-CAD 2027.0 or later")
 
     mc1 = MotorCAD(show_gui=False)
@@ -467,8 +472,8 @@ def test_show_gui(mc):
 
 
 @pytest.mark.licensing
-def test_use_new_license_type(mc):
-    if not mc.connection.check_version_at_least("2027.0"):
+def test_use_new_license_type(mc, has_27r1):
+    if not has_27r1:
         pytest.skip("use_new_license_type requires Motor-CAD 2027.0 or later")
 
     mc1 = MotorCAD(use_new_license_type=True)
