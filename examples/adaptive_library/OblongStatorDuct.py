@@ -27,6 +27,7 @@ This script applies the adaptive templates functionality to modify rectangular d
 into oblong ducts. In Motor-CAD v2026R1 and later, the effect of the modified duct is taken into
 account in the thermal module.
 """
+
 # %%
 # .. note::
 #    For a previous version of this script, that includes the application of a duct area adjustment
