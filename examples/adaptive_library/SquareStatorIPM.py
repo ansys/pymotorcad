@@ -60,11 +60,11 @@ This script applies the adaptive templates functionality to modify the stator in
 #    This example modifies the stator back iron so that it is larger than the original round stator.
 #    This means that the **Air region boundary** setting under **Surrounding Air Region** on the
 #    **Input Data -> Settings -> Calculation** tab in Motor-CAD must be set to **Circle** and the
-#    **Circle Diameter** should be set to at least **300 mm** for the FEA calculation to solve. This
-#    is to ensure that the stator is surrounded by air when the FEA calculation is solved. In this
-#    example, if the **Square chamfer** is 0 mm and the **Stator Lam Dia** is kept at the default
-#    198 mm, the outermost point of the stator is at a radius of around 140 mm. Therefore, the
-#    surrounding air **Circle Diameter** must be more than 280 mm.
+#    **Circle Diameter** should be set to at least **300 mm** for the FEA calculation to solve
+#    successfully. This is to ensure that the stator is surrounded by air during the FEA
+#    calculation. In this example, if the **Square chamfer** is 0 mm and the **Stator Lam Dia** is
+#    kept at the default 198 mm, the outermost point of the stator is at a radius of around 140 mm.
+#    Therefore, the surrounding air **Circle Diameter** must be more than 280 mm.
 #
 # .. image:: ../../images/adaptive_templates/square_stator_surrounding_air.png
 #     :width: 300pt
