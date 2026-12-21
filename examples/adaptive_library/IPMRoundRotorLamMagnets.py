@@ -1,5 +1,6 @@
-# Copyright (C) 2022 - 2025 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
 # SPDX-License-Identifier: MIT
+#
 #
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -26,6 +27,7 @@ Round Rotor Lamination and Magnet Corners
 This script applies the adaptive templates functionality to modify IPM rotor lamination and magnet
 regions from having sharp corners to round corners.
 """
+
 # %%
 # .. note::
 #    This adaptive templates example uses the geometry tree functionality introduced in Motor-CAD
