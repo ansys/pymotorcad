@@ -25,6 +25,7 @@ Square Stator IPM motor
 =======================
 This script applies the adaptive templates functionality to modify the stator into a square shape.
 """
+
 # %%
 # The modified stator is a square of width and height equal to the original round stator diameter.
 # To adjust the size, change the **Stator Lam Dia** standard template parameter value. The square
