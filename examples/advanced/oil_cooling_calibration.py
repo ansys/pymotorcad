@@ -1320,16 +1320,15 @@ if __name__ == "__main__":
 # Open the e10 template, where the **Spray Cooling (Radial from Housing)** cooling system is coupled
 # to the **Housing Water Jacket** cooling system:
 #
-# * The oil flow rate and inlet temperature are set in the **Housing Water Jacket** model input
-#   data.
+# * Set the oil flow rate and inlet temperature **Input Data -> Housing Water Jacket** parameters.
 #
-# * The calculated **Housing Water Jacket** outlet temperature is automatically set as the
-#   **Spray Cooling (Radial from Housing)** inlet temperature.
+# * Motor-CAD automatically sets the calculated **Housing Water Jacket** outlet temperature as the
+#   **Spray Cooling (Radial from Housing)** inlet temperature when the cooling systems are coupled.
 #
 # * The flow proportions are defined in the **Spray Cooling (Radial from Housing)** model input
-#   data, such that half the oil flow is sprayed from the housing at the front of the machine and
-#   half passes through the **Housing Water Jacket**. At the rear of the machine, all the remaining
-#   oil flow is sprayed from the housing.
+#   data. In the e10 template model, half the oil flow is sprayed from the housing at the front of
+#   the machine and half passes through the **Housing Water Jacket**. At the rear of the machine,
+#   all the remaining oil flow is sprayed from the housing.
 #
 # Set the following input parameters for the **Housing Water Jacket** model:
 #
@@ -1352,7 +1351,7 @@ if __name__ == "__main__":
 #   will be a value more than **65 °C**, with this value depending on the amount of heat absorbed by
 #   the oil in the **Housing Water Jacket** around the active part of the machine.
 #
-# Set the **Shaft speed** for the **Steady State** thermal calculation = 6000 rpm
+# Set the **Shaft speed** for the **Steady State** thermal calculation = 6000 rpm.
 #
 # Set the **Lab -> Thermal** coupling so that the losses for this operating point are calculated
 # in the Motor-CAD Lab module and imported to Thermal, and set the
@@ -1393,8 +1392,8 @@ def create_implement_model_motfile(mcad, working_folder):
 #
 # The speed and/or model parameters may not have been covered by the test cases, so define
 # interpolation functions for each correlation factor to determine the appropriate value based on
-# the calibration results. Using the RegularGridInterpolator from scipy.interpolate, define the
-# interpolation function for each correlation factor. Inputs are speed, flow rate and inlet
+# the calibration results. Using the ``RegularGridInterpolator`` from ``scipy.interpolate``, define
+# the interpolation function for each correlation factor. Inputs are speed, flow rate and inlet
 # temperature. Output is correlation factor.
 #
 # Return a list of correlation factors for the front and rear of the machine.
