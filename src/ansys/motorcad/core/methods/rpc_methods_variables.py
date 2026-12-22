@@ -1,4 +1,4 @@
-# Copyright (C) 2022 - 2026 ANSYS, Inc. and/or its affiliates.
+# Copyright (C) 2022 - 2026 Synopsys, Inc. and ANSYS, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 #
 #
@@ -157,7 +157,7 @@ class _RpcMethodsVariables:
         variable_value : int|float|str|bool
             Value to set the variable to.
         """
-        # Deprication warnings
+        # Deprecation warnings
         # note : stacklevel 2 means it shows what called set_variable, not the warning itself
         if (
             variable_name.lower() in ["messagedisplaystate", "verbomessageoutput"]
