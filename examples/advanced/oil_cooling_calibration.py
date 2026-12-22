@@ -618,7 +618,12 @@ def get_temperature_error(
 # An important subtlety in the calibration is in the determination of the Motor-CAD temperatures.
 # For hairpin winding, the Motor-CAD cuboid node temperatures represent the temperatures of the
 # surfaces of the end winding copper. However, the experimental testing used thermocouples which
-# were placed on the end winding enamel. The enamel temperature is different to the copper
+# were placed on the end winding enamel.
+#
+# .. image:: ../../images/oil_cooling_calibration/ew_enamel.png
+#    :align: center
+#
+# The enamel temperature is different to the copper
 # temperature due to the thermal resistance of the enamel. We have chosen to take this into account
 # and the enamel temperature was determined via interpolation between the copper node temperature
 # and the oil node temperature, based on the known enamel thermal resistance.
