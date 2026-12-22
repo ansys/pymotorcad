@@ -56,13 +56,13 @@ regions from having sharp corners to round corners.
 #
 # This script uses the following adaptive parameters:
 #
-# * L1 Rotor Lam Corner Radius (0.9)
+# * L1 Rotor Lam Corner Radius (0.9 mm)
 #
-# * L1 Magnet Corner Radius (1.5)
+# * L1 Magnet Corner Radius (1.5 mm)
 #
-# * L2 Rotor Lam Corner Radius (0.5)
+# * L2 Rotor Lam Corner Radius (0.5 mm)
 #
-# * L2 Magnet Corner Radius (1)
+# * L2 Magnet Corner Radius (1 mm)
 #
 # If these parameters are not already set up in the Motor-CAD file, the parameters will be
 # automatically set, with the default values shown in brackets.
@@ -98,7 +98,6 @@ from ansys.motorcad.core.geometry import RegionType
 # folder. To keep a new Motor-CAD instance open after executing the script, use the
 # ``MotorCAD(keep_instance_open=True)`` option when opening the new instance. Alternatively, use the
 # ``MotorCAD()`` method, which closes the Motor-CAD instance after the script is executed.
-# os.environ["PYMOTORCAD_DOCS_BUILD"] = "true"
 if pymotorcad.is_running_in_internal_scripting():
     # Use existing Motor-CAD instance if possible
     mc = pymotorcad.MotorCAD(open_new_instance=False)
