@@ -542,6 +542,7 @@ def test_get_region_properties_xy():
 #     reset_model_geometry(mc_fea_old)
 
 
+@pytest.mark.headless_incompatible(reason="Old method not supported in headless mode")
 def test_edit_magnet_region(mc_fea_old):
     reset_to_default_file(mc_fea_old)
 
@@ -562,6 +563,7 @@ def test_edit_magnet_region(mc_fea_old):
     reset_model_geometry(mc_fea_old)
 
 
+@pytest.mark.headless_incompatible(reason="Method not yet supported in headless mode")
 def test_get_region_value(mc_fea_old):
     # Ensure magnetic context active for FEA tests
     reset_to_default_file(mc_fea_old)
@@ -627,5 +629,6 @@ def test_load_fea_model(mc):
     )
     mesh_nodes = mc.get_variable("FEA_MeshNodes")
     mesh_elements = mc.get_variable("FEA_MeshElements")
-    assert mesh_nodes == 17209
-    assert mesh_elements == 32532
+    # Mesh nodes and elements for different FEA versions, we should make this check more general.
+    assert mesh_nodes == 23714 or mesh_nodes == 24433
+    assert mesh_elements == 47010 or mesh_elements == 48448
