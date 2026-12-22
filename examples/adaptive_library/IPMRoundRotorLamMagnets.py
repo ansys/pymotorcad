@@ -236,12 +236,9 @@ L2_magnet_corner_radius = mc.get_adaptive_parameter_value("L2 Magnet Corner Radi
 gt = mc.get_geometry_tree()
 
 # %%
-# Use the ``make_pockets_parents_of_magnet_regions`` to make the rotor pocket regions parents of the
-# magnet regions.
+# Use the ``make_pockets_parents_of_magnet_regions`` function to make the rotor pocket regions
+# parents of the magnet regions, then get the rotor pocket regions from the geometry tree.
 make_pockets_parents_of_magnet_regions(gt, mc)
-
-# %%
-# Get rotor pocket regions from the geometry tree.
 rotor_pockets = gt.get_regions_of_type(RegionType.rotor_pocket)
 
 # %%
@@ -249,7 +246,8 @@ rotor_pockets = gt.get_regions_of_type(RegionType.rotor_pocket)
 # --------------------------------------
 # Loop through the rotor pocket regions and round the corners of regions using the ``round_corners``
 # Region method. Check the magnet region name to determine which rotor lamination corner radius to
-# use. Round the magnet regions that are children of the rotor pockets.
+# use. Identify the magnet regions that are children of the rotor pockets using the
+# ``child_magnet_regions`` function and round the corners.
 for pocket in rotor_pockets:
     magnets = child_magnet_regions(pocket)
     if "L1" in magnets[0].name:
