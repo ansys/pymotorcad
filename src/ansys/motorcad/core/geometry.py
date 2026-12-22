@@ -2178,7 +2178,7 @@ class Line(Entity):
         return Line(start, Coordinate(end_x, end_y))
 
     def get_bisecting_line(self, length=None):
-        """Get a new line that bisects self.
+        """Get a new line that is perpendicular to self that passes through the midpoint of self.
 
         Parameters
         ----------
