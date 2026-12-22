@@ -138,7 +138,10 @@ if pymotorcad.is_running_in_internal_scripting():
 else:
     mc = pymotorcad.MotorCAD(keep_instance_open=True)
     # Disable popup messages
-    mc.messageconfig.disable_popups()
+    if mc.connection.check_if_feature_exists("motor_cad_messager"):
+        mc.messageconfig.disable_popups()
+    else:
+        mc.set_variable("MessageDisplayState", 2)
     if not "PYMOTORCAD_DOCS_BUILD" in os.environ:
         mc.set_visible(True)
     mc.load_template("e10")
