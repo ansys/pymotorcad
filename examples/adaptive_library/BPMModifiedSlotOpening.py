@@ -27,6 +27,7 @@ Modified Stator Slot Opening
 ============================
 Adaptive Template script to modify the shape of the stator slot opening.
 """
+
 # %%
 # .. note::
 #    For more information on the use of Adaptive Templates in Motor-CAD, and how to create, modify
@@ -43,9 +44,9 @@ Adaptive Template script to modify the shape of the stator slot opening.
 #
 # This script uses the following adaptive parameters:
 #
-# * Depth Ratio (0.2)
+# * Slot Notch Depth Ratio (0.2)
 #
-# * Width Ratio (0.5)
+# * Slot Notch Width Ratio (0.5)
 #
 #
 # If these parameters are not already set up in the Motor-CAD file, the parameters will be
@@ -73,7 +74,7 @@ import sys
 import tempfile
 
 import ansys.motorcad.core as pymotorcad
-from ansys.motorcad.core.geometry import Arc, Coordinate, Line, Region, RegionType, rt_to_xy
+from ansys.motorcad.core.geometry import Arc, Coordinate, Line, RegionType, rt_to_xy
 from ansys.motorcad.core.geometry_drawing import draw_objects
 
 # %%
@@ -115,7 +116,7 @@ from ansys.motorcad.core.geometry_drawing import draw_objects
 # Alternatively, use the ``MotorCAD()`` method, which closes the Motor-CAD instance after the
 # script is executed.
 
-air_band_thickness = 0.1
+airgap_band_thickness = 0.1
 
 if pymotorcad.is_running_in_internal_scripting():
     # Use existing Motor-CAD instance if possible
@@ -123,19 +124,22 @@ if pymotorcad.is_running_in_internal_scripting():
 else:
     mc = pymotorcad.MotorCAD(keep_instance_open=True)
     # Disable popup messages
-    mc.set_variable("MessageDisplayState", 2)
+    if mc.connection.check_if_feature_exists("motor_cad_messager"):
+        mc.messageconfig.disable_popups()
+    else:
+        mc.set_variable("MessageDisplayState", 2)
     mc.set_visible(True)
     mc.load_template("e10")
 
     # Set parameters
     airgap_orig = mc.get_variable("Airgap")
-    mc.set_variable("Airgap", airgap_orig - air_band_thickness)
+    mc.set_variable("Airgap", airgap_orig - airgap_band_thickness)
     tooth_tip_depth_orig = mc.get_variable("Tooth_Tip_Depth")
-    mc.set_variable("Tooth_Tip_Depth", tooth_tip_depth_orig + air_band_thickness)
+    mc.set_variable("Tooth_Tip_Depth", tooth_tip_depth_orig + airgap_band_thickness)
     stator_bore_orig = mc.get_variable("Stator_Bore")
-    mc.set_variable("Stator_Bore", stator_bore_orig - 2 * air_band_thickness)
+    mc.set_variable("Stator_Bore", stator_bore_orig - 2 * airgap_band_thickness)
     slot_depth_orig = mc.get_variable("Slot_Depth")
-    mc.set_variable("Slot_Depth", slot_depth_orig + air_band_thickness)
+    mc.set_variable("Slot_Depth", slot_depth_orig + airgap_band_thickness)
 
     # Open relevant file
     working_folder = os.path.join(tempfile.gettempdir(), "adaptive_library")
@@ -160,41 +164,42 @@ mc.reset_adaptive_geometry()
 # values will be used. Otherwise, the Adaptive Parameters will be defined and set to default values.
 #
 # Use the ``set_adaptive_parameter_default`` method to set the required parameters if undefined.
-mc.set_adaptive_parameter_default("Depth", 0.2)
-mc.set_adaptive_parameter_default("Width", 0.5)
+mc.set_adaptive_parameter_default("Slot Notch Depth Ratio", 0.2)
+mc.set_adaptive_parameter_default("Slot Notch Width Ratio", 0.5)
 
 
 # %%
 # Get required parameters and objects
 # -----------------------------------
 # Get the Adaptive Parameters specified in Motor-CAD, and their values
-depth = mc.get_adaptive_parameter_value("Depth")
-width = mc.get_adaptive_parameter_value("Width")
+depth = mc.get_adaptive_parameter_value("Slot Notch Depth Ratio")
+width = mc.get_adaptive_parameter_value("Slot Notch Width Ratio")
 
 # %%
-# Get the standard template stator and stator air regions from Motor-CAD. Calculate the outer radius
-# of the airgap and the new stator inner edge radius.
-stator = mc.get_region("Stator")
-stator_air = mc.get_region("StatorAir")
+# Get the geometry tree from Motor-CAD and get the standard template stator and stator air regions
+# from the tree. Calculate the outer radius of the airgap and the new stator inner edge radius.
+gt = mc.get_geometry_tree()
+stator = gt["Stator"]
+stator_air = gt["StatorAir"]
 
 airgap_outer_radius = stator.entities[-1].start.x
-stator_new_inner_radius = airgap_outer_radius + air_band_thickness
+stator_new_inner_radius = airgap_outer_radius + airgap_band_thickness
 
 
 # %%
 # Create the Adaptive Templates geometry
 # --------------------------------------
 # Create the entities that form the new air band that will sit outside the airgap region. Create a
-# new region for this air band. Combined with the airgap region, this results in the full airgap.
+# new region for this air band in the geometry tree. Combined with the standard template geometry
+# airgap, this results in the full airgap.
 #
 # Draw the air band and stator regions.
-air_band = Region(RegionType.stator_air)
-air_band.material = "Air"
-air_band.colour = [255, 255, 255]
-air_band.motorcad_instance = mc
-air_band.parent = stator
+new_region_1 = gt.create_region(RegionType.stator_air, parent=stator.parent)
+new_region_1.material = "Air"
+new_region_1.colour = [255, 255, 255]
+new_region_1.duplications = stator.duplications
 
-air_band_entities = [
+airgap_band_entities = [
     Line(
         Coordinate(*rt_to_xy(airgap_outer_radius, 0)),
         Coordinate(*rt_to_xy(stator_new_inner_radius, 0)),
@@ -214,71 +219,89 @@ air_band_entities = [
         centre=Coordinate(0, 0),
     ),
 ]
-air_band.entities = air_band_entities
+new_region_1.entities.extend(airgap_band_entities)
 
-draw_objects([stator, air_band])
+draw_objects([stator, new_region_1])
 
 # %%
 # To modify the slot opening, two triangular notch regions either side of the opening will be
 # created. Use the adaptive parameter values and the original tooth tip depth and stator inner edge
 # length to calculate the coordinates for the lower notch region (closest to the x-axis).
-original_tooth_tip_depth = stator_air.entities[0].length - air_band_thickness
+original_tooth_tip_depth = stator_air.entities[0].length - airgap_band_thickness
 original_stator_inner_arc_length = (
-    air_band.entities[1].length - stator_air.entities[-1].length
+    new_region_1.entities[1].length - stator_air.entities[-1].length
 ) / 2
 depth_distance = original_tooth_tip_depth * depth
 width_distance = original_stator_inner_arc_length * width
 
 ref_point = stator_air.entities[0].get_coordinate_from_distance(
-    stator_air.entities[0].start, air_band_thickness
+    stator_air.entities[0].start, airgap_band_thickness
 )
 
 new_depth_point = stator_air.entities[0].get_coordinate_from_distance(ref_point, depth_distance)
-new_width_point = air_band.entities[1].get_coordinate_from_distance(ref_point, -width_distance)
+new_width_point = new_region_1.entities[1].get_coordinate_from_distance(ref_point, -width_distance)
 
 # %%
-# Create a notch region and define the entities using the new points.
-notch = Region(RegionType.stator_air)
-notch.motorcad_instance = mc
+# Create a ``new_region_2`` region in the geometry tree to represent a notch and define the entities
+# using the new points.
+new_region_2 = gt.create_region(RegionType.stator_air, parent=stator.parent)
+new_region_2.material = "Air"
+new_region_2.duplications = stator.duplications
 notch_entities = [
     Line(ref_point, new_width_point),
     Line(new_width_point, new_depth_point),
     Line(new_depth_point, ref_point),
 ]
-notch.entities = notch_entities
+new_region_2.entities.extend(notch_entities)
 
 # %%
-# Create a mirror line and mirror the notch to create the second notch on the other side of the slot
-# opening.
+# Create a mirror line and mirror the notch region to create the second notch on the other side of
+# the slot opening.
 mirror_line = Line(
     Coordinate(0, 0), Coordinate(*rt_to_xy(stator_new_inner_radius, 180 / stator.duplications))
 )
-notch_mirrored = notch.mirror(mirror_line)
+new_region_2_mirrored = new_region_2.mirror(mirror_line)
 
 # %%
 # Unite the air band and notch regions to form a full new air region.
-air_band.unite([notch, notch_mirrored])
+new_region_1.unite([new_region_2, new_region_2_mirrored])
 
 # %%
-# Subtract the stator air region from the full new air region. This will return two new air band and
-# notch regions.
-air_band_regions = mc.subtract_region(air_band, stator_air)
-
-# %%
-# Set the new air regions in Motor-CAD. Previously, the air band region parent was set to the stator
-# region. With the new air regions children of the stator, Motor-CAD automatically handles the
-# region subtraction.
+# Subtract the stator air region from the full new air region to get the two new air band and notch
+# regions.
 #
-# Draw the regions to see the modification.
-i = 1
-for region in air_band_regions:
-    region.name = f"StatorNotch{i}"
-    mc.set_region(region)
-    i += 1
-draw_objects([stator, air_band_regions[0], air_band_regions[1], stator_air])
+# Use the ``subtract`` region method to modify ``new_region_1`` and return the
+# additional resulting regions as a list. Take the entities from the first returned ``extra`` region
+# and replace the ``new_region_2`` entities with these new entities.
+extra = new_region_1.subtract(stator_air)
+new_region_2.entities = extra[0].entities
+
+# %%
+# Subtract the new air regions from the stator region.
+stator.subtract(new_region_1)
+stator.subtract(new_region_2)
+
+# %%
+# Name the new regions and set them as linked regions. This ensures that the duplicated regions
+# around the motor are treated as a single region by the FEA solver in Motor-CAD.
+
+new_region_1.name = "StatorNotch1"
+new_region_2.name = "StatorNotch2"
+new_region_1.linked_regions = [new_region_2]
+new_region_2.linked_regions = [new_region_1]
+
+# %%
+# Draw the regions to see the modification, then set the modified geometry tree in Motor-CAD.
+
+draw_objects([stator, new_region_1, new_region_2, stator_air])
+
+mc.set_geometry_tree(gt)
 
 
 # %%
+# .. image:: ../../images/adaptive_templates/ModifiedSlotOpening_2.png
+#     :width: 800pt
+#
 # Load in Adaptive Templates Script if required
 # ---------------------------------------------
 # When the script is run externally:
@@ -290,12 +313,7 @@ draw_objects([stator, air_band_regions[0], air_band_regions[1], stator_air])
 # * Go to the Geometry -> Radial tab to run the Adaptive Templates Script and display the new
 #   geometry
 
-
 if not pymotorcad.is_running_in_internal_scripting():
     mc.set_variable("GeometryTemplateType", 1)
     mc.load_adaptive_script(sys.argv[0])
     mc.display_screen("Geometry;Radial")
-
-# %%
-# .. image:: ../../images/adaptive_templates/ModifiedSlotOpening_2.png
-#     :width: 800pt
