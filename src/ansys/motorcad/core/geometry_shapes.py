@@ -21,8 +21,8 @@
 # SOFTWARE.
 
 """Function for ``Motor-CAD geometry`` not attached to Motor-CAD instance."""
-import math
-from math import sqrt
+
+from math import isclose, pi, sqrt, tan
 
 from ansys.motorcad.core.geometry import Arc, Coordinate, EntityList, Line, RegionType, rt_to_xy
 
@@ -388,7 +388,7 @@ class ConvexPolygon(Shape):
 
         if number_of_sides < 3:
             raise TypeError("Polygon must have at least 3 sides.")
-        y_diff = (side_length / 2) * (1 / math.tan(math.pi / number_of_sides))
+        y_diff = (side_length / 2) * (1 / tan(pi / number_of_sides))
         ref_point = Coordinate(centre.x - side_length / 2, centre.y - y_diff)
         last_point = ref_point
         for i in range(number_of_sides):
@@ -535,8 +535,8 @@ class Triangle(Shape):
     @property
     def is_equilateral(self) -> bool:
         """When True, all three lines of the triangle are equal length."""
-        if math.isclose(self[1].length, self[2].length, abs_tol=GEOM_SHAPE_TOLERANCE):
-            if math.isclose(self[0].length, self[1].length, abs_tol=GEOM_SHAPE_TOLERANCE):
+        if isclose(self[1].length, self[2].length, abs_tol=GEOM_SHAPE_TOLERANCE):
+            if isclose(self[0].length, self[1].length, abs_tol=GEOM_SHAPE_TOLERANCE):
                 return True
             else:
                 return False
