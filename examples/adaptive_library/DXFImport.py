@@ -26,6 +26,7 @@ Custom DXF Geometry
 This script applies the adaptive templates functionality to import custom rotor geometry from a
 DXF file.
 """
+
 # %%
 # .. note::
 #    For more information on how to add imported DXF geometries to Adaptive Templates in Motor-CAD,
@@ -91,7 +92,11 @@ if pymotorcad.is_running_in_internal_scripting():
 else:
     mc = pymotorcad.MotorCAD(keep_instance_open=True)
     # Disable popup messages
-    mc.set_variable("MessageDisplayState", 2)
+    if mc.connection.check_if_feature_exists("motor_cad_messager"):
+        mc.messageconfig.disable_popups()
+    else:
+        mc.set_variable("MessageDisplayState", 2)
+
     if not "PYMOTORCAD_DOCS_BUILD" in os.environ:
         mc.set_visible(True)
     mc.load_template("e8")
@@ -111,6 +116,13 @@ else:
     mc.set_array_variable(
         "RotorCircularDuctLayer_ChannelDiameter", 1, 4.94
     )  # Set the Rotor Duct Diameter to 4.94 mm for Layer 2
+    mc.set_variable("CornerRounding_Rotor", 0)  #  Turn off corner rounding
+    mc.set_variable("CornerRounding_Magnets", 0)  #  Turn off corner rounding
+
+    if mc.connection.check_version_at_least("2027.0"):
+        mc.set_variable(
+            "DuctGeometryMethod", 0
+        )  # Ensure the duct is split to match the DXF regions
 
     # Open relevant file
     working_folder = os.path.join(tempfile.gettempdir(), "adaptive_library")
@@ -156,11 +168,18 @@ mc.reset_adaptive_geometry()
 # The regions in the existing template geometry to be replaced by custom regions from the
 # imported DXF geometry will be stored in a list. Use the ``get_region()`` method to get the
 # required regions and store these in the ``standard_regions`` list.
+if mc.connection.check_version_at_least("2027.0"):
+    # A bug in pocket naming was fixed in Motor-CAD 27R1, where Rotor Pocket_3 was skipped
+    # in the naming of the Rotor Pockets.
+    rotor_region = "Rotor Pocket_3"
+else:
+    rotor_region = "Rotor Pocket_5"
+
 standard_regions = [
     mc.get_region("Rotor Pocket_1"),
     mc.get_region("Rotor Pocket_2"),
     mc.get_region("Rotor Pocket_4"),
-    mc.get_region("Rotor Pocket_5"),
+    mc.get_region(rotor_region),
     mc.get_region("RotorDuctFluidRegion_1"),
     mc.get_region("RotorDuctFluidRegion_2"),
 ]

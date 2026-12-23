@@ -21,6 +21,7 @@
 # SOFTWARE.
 
 """RPC methods for geometry."""
+
 from ansys.motorcad.core.rpc_client_core import MotorCADWarning
 
 
@@ -125,4 +126,4 @@ class _RpcMethodsGeometry:
             method = "CheckIfGeometryIsValid"
             params = [edit_geometry]
 
-        return self.connection.send_and_receive(method, params)
+        return self.connection.send_and_receive(method, params, success_var=True)
