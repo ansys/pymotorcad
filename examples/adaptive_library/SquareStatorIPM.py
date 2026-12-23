@@ -63,7 +63,8 @@ This script applies the adaptive templates functionality to modify the stator in
 #    **Circle Diameter** should be set to at least **300 mm** for the FEA calculation to solve
 #    successfully. This is to ensure that the stator is surrounded by air during the FEA
 #    calculation. In this example, if the **Square chamfer** is 0 mm and the **Stator Lam Dia** is
-#    kept at the default 198 mm, the outermost point of the stator is at a radius of around 140 mm.
+#    kept at the default 198 mm, the outermost point of the stator is at a radius of around 140 mm
+#    (:math:`\frac{D}{2\sqrt{2}}`).
 #    Therefore, the surrounding air **Circle Diameter** must be more than 280 mm.
 #
 # .. image:: ../../images/adaptive_templates/square_stator_surrounding_air.png
@@ -332,6 +333,9 @@ mc.set_geometry_tree(gt)
 draw_objects(gt, legend=False, axes=False, full_geometry=True)
 
 # %%
+# .. image:: ../../images/adaptive_templates/square_stator_6.png
+#     :width: 800pt
+#
 # Load in Adaptive Templates script if required
 # ---------------------------------------------
 # When this script is run externally, the script executes the following:
